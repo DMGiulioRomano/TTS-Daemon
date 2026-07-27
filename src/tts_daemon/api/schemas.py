@@ -67,7 +67,11 @@ class OpenAISpeechRequest(BaseModel):
         "else the provider default) or a provider voice id passed through."
     )
     response_format: str | None = Field(
-        default=None, description="Audio format; only 'wav' is supported for now."
+        default=None,
+        description="Audio format, chosen among the formats providers produce "
+        "natively ('wav' for piper/kokoro/tone, 'mp3' for edge/openai/elevenlabs); "
+        "nothing is transcoded. Omit it to accept the provider's own format. A "
+        "combination no provider can satisfy is a 422 naming the ones that can.",
     )
     speed: float = Field(default=1.0, ge=0.25, le=4.0, description="OpenAI speed range.")
 

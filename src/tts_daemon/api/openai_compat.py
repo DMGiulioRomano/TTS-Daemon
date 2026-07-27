@@ -12,9 +12,18 @@ The route is a thin translation layer over ``SpeechService.synthesize`` — no
 core changes. It lives under ``/v1``, so when ``server.auth_token`` is set the
 OpenAI client's ``api_key`` must equal that token (it is sent as
 ``Authorization: Bearer``); when auth is disabled the key is ignored.
+
+``response_format`` selects among the formats providers produce **natively**:
+the WAV engines (piper, kokoro, tone) serve ``wav`` and the MP3 ones (edge,
+openai, elevenlabs) serve ``mp3``. The gateway never transcodes — that would
+make this endpoint quietly depend on an ffmpeg binary that nothing else here
+needs — so a combination no provider can satisfy is a 422 that names the
+providers which can.
 """
 
 from __future__ import annotations
+
+import logging
 
 import anyio.to_thread
 from fastapi import APIRouter, Request, Response
@@ -22,8 +31,10 @@ from fastapi.responses import JSONResponse
 
 from tts_daemon.api.schemas import ErrorResponse, OpenAISpeechRequest
 from tts_daemon.config import GatewayConfig
-from tts_daemon.core.models import AudioFormat
+from tts_daemon.core.interfaces import TTSProvider
 from tts_daemon.core.service import SpeechService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -36,16 +47,16 @@ _OPENAI_VOICES = frozenset(
 #: OpenAI "model" names that mean "just use the gateway default provider".
 _GENERIC_MODELS = frozenset({"tts-1", "tts-1-hd", "gpt-4o-mini-tts"})
 
-#: Response formats we can currently return (providers emit WAV today).
-_SUPPORTED_FORMATS = frozenset({"wav"})
-
 
 @router.post(
     "/audio/speech",
     summary="OpenAI-compatible speech synthesis (returns audio bytes)",
     tags=["speech"],
     responses={
-        200: {"content": {"audio/wav": {}}, "description": "Synthesized audio bytes"},
+        200: {
+            "content": {"audio/wav": {}, "audio/mpeg": {}},
+            "description": "Synthesized audio bytes, in the provider's native format",
+        },
         404: {"model": ErrorResponse, "description": "Unknown provider"},
         422: {"model": ErrorResponse, "description": "Invalid request / unsupported format"},
         502: {"model": ErrorResponse, "description": "Synthesis failed"},
@@ -57,36 +68,80 @@ async def audio_speech(body: OpenAISpeechRequest, request: Request) -> Response:
     service: SpeechService = request.app.state.service
     config: GatewayConfig = request.app.state.config
 
-    if body.response_format is not None and body.response_format not in _SUPPORTED_FORMATS:
-        return JSONResponse(
-            status_code=422,
-            content={
-                "detail": f"response_format {body.response_format!r} is not supported yet; "
-                f"only {sorted(_SUPPORTED_FORMATS)} is available"
-            },
-        )
-
-    provider = resolve_model(body.model, service)
+    name = resolve_model(body.model, service)
     voice = resolve_voice(body.voice, config.openai_compat.voice_aliases)
+    # Resolve the provider before synthesizing so an impossible format costs
+    # nothing: unknown/unavailable providers raise here exactly as they would
+    # inside ``synthesize`` (404 / 503 via the app-level handlers).
+    provider = await anyio.to_thread.run_sync(lambda: service.resolve_provider(name))
+
+    mismatch = format_mismatch(body.response_format, provider, service.registry.classes())
+    if mismatch is not None:
+        return JSONResponse(status_code=422, content={"detail": mismatch})
 
     clip = await anyio.to_thread.run_sync(
         lambda: service.synthesize(
             body.input,
-            provider=provider,
+            provider=provider.name,
             voice=voice,
             speed=body.speed,
         )
     )
 
-    if body.response_format is not None and clip.format is not AudioFormat(body.response_format):
+    if body.response_format is not None and clip.format.value != body.response_format:
+        # Only reachable when a provider's declared ``output_format`` lies
+        # about what it returns; serving it would break the client's decoder.
+        logger.error(
+            "Provider %r declares %s output but produced %s",
+            provider.name,
+            provider.output_format.value,
+            clip.format.value,
+        )
         return JSONResponse(
-            status_code=422,
+            status_code=502,
             content={
-                "detail": f"provider produced {clip.format.value!r} audio but "
-                f"response_format {body.response_format!r} was requested"
+                "detail": f"provider {provider.name!r} declares "
+                f"{provider.output_format.value!r} audio but produced "
+                f"{clip.format.value!r}; this is a bug in the provider"
             },
         )
     return Response(content=clip.data, media_type=clip.media_type)
+
+
+def format_mismatch(
+    requested: str | None,
+    provider: TTSProvider,
+    classes: dict[str, type[TTSProvider]],
+) -> str | None:
+    """Why ``provider`` cannot serve ``requested``, or ``None`` when it can.
+
+    ``response_format`` is a choice among the formats providers emit natively;
+    nothing is transcoded. The message therefore always ends with a way
+    forward: the format this provider *does* produce, and the providers (if
+    any) that produce the requested one.
+    """
+    if requested is None:
+        return None
+    native = provider.output_format.value
+    if requested == native:
+        return None
+
+    alternatives = sorted(
+        name for name, cls in classes.items() if cls.output_format.value == requested
+    )
+    detail = (
+        f"provider {provider.name!r} produces {native!r} audio and this endpoint "
+        f"never transcodes, so response_format {requested!r} cannot be served by it. "
+        f"Use response_format={native!r}"
+    )
+    if alternatives:
+        models = " or ".join(f"model={name!r}" for name in alternatives)
+        return f"{detail}, or ask for {requested!r} from a provider that produces it: {models}."
+    producible = sorted({cls.output_format.value for cls in classes.values()})
+    return (
+        f"{detail}; no registered provider produces {requested!r} audio "
+        f"(available formats: {', '.join(producible)})."
+    )
 
 
 def resolve_model(model: str, service: SpeechService) -> str | None:

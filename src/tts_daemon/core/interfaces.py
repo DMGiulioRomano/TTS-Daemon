@@ -16,7 +16,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import ClassVar
 
-from tts_daemon.core.models import AudioClip, Availability, SynthesisRequest, Voice
+from tts_daemon.core.models import AudioClip, AudioFormat, Availability, SynthesisRequest, Voice
 
 
 class TTSProvider(ABC):
@@ -31,6 +31,13 @@ class TTSProvider(ABC):
 
     #: Registry key and API identifier for this provider ("piper", "tone"...).
     name: ClassVar[str] = ""
+
+    #: Container format of the clips this provider returns. Declared as class
+    #: data so a caller can negotiate a format *before* paying for a synthesis
+    #: — the OpenAI-compatible endpoint does exactly that with its
+    #: ``response_format`` field. It must match the format of the clips
+    #: :meth:`synthesize` actually returns.
+    output_format: ClassVar[AudioFormat] = AudioFormat.WAV
 
     def __init__(self, settings: dict | None = None) -> None:
         self.settings = dict(settings or {})

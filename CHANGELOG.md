@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **OpenAI-compat `response_format` now negotiates against what the resolved
+  provider actually produces** instead of accepting only `wav` (#35). Asking an
+  MP3 engine (`edge`, `openai`, `elevenlabs`) for `mp3` works and is served as
+  `audio/mpeg`; the WAV engines (`piper`, `kokoro`, `tone`) keep serving `wav`;
+  omitting the field accepts whatever the provider returns. Nothing is
+  transcoded — an invisible `ffmpeg` requirement would contradict the project's
+  dependency stance — so an unsatisfiable combination is a `422` that names the
+  providers which *can* satisfy it ("use `response_format='wav'`, or ask for
+  `'mp3'` from `model='edge'`"), and `opus`/`aac`/`flac`/`pcm` fail the same way
+  rather than being silently ignored. Providers now declare their container
+  format as `TTSProvider.output_format`, so the check costs no synthesis;
+  `docs/api.md` states plainly which combinations work.
+
 ### Fixed
 
 - **README no longer undersells what ships.** It presented Kokoro as a future
