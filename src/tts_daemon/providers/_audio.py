@@ -15,6 +15,16 @@ from collections.abc import Iterable
 
 _INT16_MAX = 32767
 
+#: Size fields of a WAV whose length is not known yet. A stream cannot say how
+#: many bytes are coming, so the header claims "as much as possible" and
+#: players read until the pipe closes — the conventional trick, and what makes
+#: raw PCM from an engine playable through an ordinary WAV player.
+_UNKNOWN_SIZE = 0xFFFFFFFF
+
+_RIFF_SIZE_OFFSET = 4  # bytes 4:8   — total file size minus 8
+_DATA_SIZE_OFFSET = 40  # bytes 40:44 — sample data size
+_HEADER_BYTES = 44
+
 
 def floats_to_wav(samples: Iterable[float], sample_rate: int) -> bytes:
     """Pack mono float samples in ``[-1, 1]`` into a 16-bit PCM WAV file.
@@ -37,3 +47,45 @@ def floats_to_wav(samples: Iterable[float], sample_rate: int) -> bytes:
             frames += struct.pack("<h", int(clamped * _INT16_MAX))
         wav.writeframes(bytes(frames))
     return buffer.getvalue()
+
+
+def streaming_wav_header(sample_rate: int, *, channels: int = 1, sample_width: int = 2) -> bytes:
+    """A 44-byte WAV header for PCM of unknown length.
+
+    Prepending this to raw PCM turns an engine's live sample output into
+    something any WAV-capable player can start playing immediately, which is
+    the whole point of streaming: no container to finalize, no length to know
+    in advance.
+    """
+    if sample_rate <= 0:
+        raise ValueError(f"sample_rate must be positive, got {sample_rate}")
+    byte_rate = sample_rate * channels * sample_width
+    return b"".join(
+        (
+            b"RIFF",
+            struct.pack("<I", _UNKNOWN_SIZE),
+            b"WAVEfmt ",
+            struct.pack("<IHH", 16, 1, channels),  # PCM, channel count
+            struct.pack("<II", sample_rate, byte_rate),
+            struct.pack("<HH", channels * sample_width, sample_width * 8),
+            b"data",
+            struct.pack("<I", _UNKNOWN_SIZE),
+        )
+    )
+
+
+def finalize_wav(data: bytes) -> bytes:
+    """Rewrite a streaming WAV's placeholder sizes with the real ones.
+
+    A stream that ran to completion can be stored (in the synthesis cache, or
+    a file) as an ordinary WAV; players are forgiving about the placeholder,
+    but a clip on disk should not carry a lie about its own length.
+    """
+    if len(data) < _HEADER_BYTES or not data.startswith(b"RIFF"):
+        return data
+    patched = bytearray(data)
+    patched[_RIFF_SIZE_OFFSET : _RIFF_SIZE_OFFSET + 4] = struct.pack("<I", len(data) - 8)
+    patched[_DATA_SIZE_OFFSET : _DATA_SIZE_OFFSET + 4] = struct.pack(
+        "<I", len(data) - _HEADER_BYTES
+    )
+    return bytes(patched)

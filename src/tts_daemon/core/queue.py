@@ -17,6 +17,13 @@ time-to-first-sound drops without a second worker thread or any change to the
 utterance state machine. The look-ahead is depth one, and cancellation is
 still checked between every chunk.
 
+A provider that can emit audio *while* generating it instead uses
+:meth:`PlaybackQueue.submit_streaming`, which merges the worker's two phases:
+the player pulls chunks from the provider, so there is no complete clip at
+any point and ``speaking`` is published when the first chunk arrives. The two
+mechanisms are never combined — look-ahead chunking exists to overlap
+synthesis with playback, which is what streaming does natively.
+
 Locking rules (the reason this module stays simple):
 
 - ``_condition`` guards the deque, ``_current``, ``_history`` and ``_closed``.
@@ -34,18 +41,35 @@ from __future__ import annotations
 import logging
 import threading
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 from typing import Any
 
 from tts_daemon.core.errors import PlaybackError, QueueFullError, SynthesisError
 from tts_daemon.core.events import EventBus
 from tts_daemon.core.interfaces import AudioPlayer
-from tts_daemon.core.models import AudioClip, Utterance, UtteranceState
+from tts_daemon.core.models import AudioClip, AudioStream, Utterance, UtteranceState
 
 logger = logging.getLogger(__name__)
 
 SynthesizeFn = Callable[[], AudioClip]
+#: Opens a streaming synthesis. Called on the worker; returning must be cheap,
+#: since the point is to have the stream before synthesis has finished.
+OpenStreamFn = Callable[[], AudioStream]
+
+
+@dataclass(frozen=True)
+class _Work:
+    """How one utterance's audio is produced.
+
+    Exactly one shape is used: a list of chunk synthesizers (one entry means
+    the plain "synthesize, then play"), or a stream opener. They are mutually
+    exclusive on purpose — see :meth:`PlaybackQueue.submit_streaming`.
+    """
+
+    synthesizers: tuple[SynthesizeFn, ...] = ()
+    open_stream: OpenStreamFn | None = None
 
 
 class PlaybackQueue:
@@ -63,7 +87,7 @@ class PlaybackQueue:
         self._events = events
         self._max_size = max_size
         self._condition = threading.Condition()
-        self._items: deque[tuple[Utterance, list[SynthesizeFn]]] = deque()
+        self._items: deque[tuple[Utterance, _Work]] = deque()
         self._history: deque[dict[str, Any]] = deque(maxlen=history_size)
         self._current: Utterance | None = None
         self._closed = False
@@ -81,7 +105,7 @@ class PlaybackQueue:
 
         Raises :class:`QueueFullError` at capacity.
         """
-        self._enqueue(utterance, [synthesize])
+        self._enqueue(utterance, _Work(synthesizers=(synthesize,)))
 
     def submit_chunked(self, utterance: Utterance, synthesizers: Sequence[SynthesizeFn]) -> None:
         """Enqueue an utterance whose audio comes from several sentence chunks.
@@ -92,9 +116,23 @@ class PlaybackQueue:
         """
         if not synthesizers:
             raise ValueError("submit_chunked requires at least one synthesizer")
-        self._enqueue(utterance, list(synthesizers))
+        self._enqueue(utterance, _Work(synthesizers=tuple(synthesizers)))
 
-    def _enqueue(self, utterance: Utterance, synthesizers: list[SynthesizeFn]) -> None:
+    def submit_streaming(self, utterance: Utterance, open_stream: OpenStreamFn) -> None:
+        """Enqueue an utterance whose provider emits audio while generating it.
+
+        The lifecycle a client sees is unchanged — same id, same states, same
+        events — with ``speaking`` published when the **first chunk** plays
+        rather than when a finished clip is handed to the player.
+
+        Never combined with :meth:`submit_chunked`: look-ahead chunking exists
+        to overlap synthesis with playback, which is exactly what streaming
+        does natively, and running both would split one sentence's audio
+        across two mechanisms for no gain.
+        """
+        self._enqueue(utterance, _Work(open_stream=open_stream))
+
+    def _enqueue(self, utterance: Utterance, work: _Work) -> None:
         with self._condition:
             if self._closed:
                 raise RuntimeError("PlaybackQueue is closed")
@@ -103,7 +141,7 @@ class PlaybackQueue:
                     f"Playback queue is full ({self._max_size} utterances); "
                     "wait, or POST /v1/stop to clear it"
                 )
-            self._items.append((utterance, synthesizers))
+            self._items.append((utterance, work))
             snapshot = utterance.snapshot()
             self._condition.notify()
         self._events.publish("utterance.queued", snapshot)
@@ -185,10 +223,10 @@ class PlaybackQueue:
                     self._condition.wait()
                 if self._closed:
                     return
-                utterance, synthesizers = self._items.popleft()
+                utterance, work = self._items.popleft()
                 self._current = utterance
             try:
-                self._process(utterance, synthesizers)
+                self._process(utterance, work)
             except Exception:  # never let a bug kill the playback thread
                 logger.exception("Unexpected error processing utterance %s", utterance.id)
                 self._finalize(utterance, UtteranceState.FAILED, error="internal error")
@@ -197,11 +235,13 @@ class PlaybackQueue:
                     self._current = None
                     self._history.append(utterance.snapshot())
 
-    def _process(self, utterance: Utterance, synthesizers: list[SynthesizeFn]) -> None:
-        if len(synthesizers) == 1:
-            self._process_single(utterance, synthesizers[0])
+    def _process(self, utterance: Utterance, work: _Work) -> None:
+        if work.open_stream is not None:
+            self._process_streaming(utterance, work.open_stream)
+        elif len(work.synthesizers) == 1:
+            self._process_single(utterance, work.synthesizers[0])
         else:
-            self._process_chunked(utterance, synthesizers)
+            self._process_chunked(utterance, work.synthesizers)
 
     def _process_single(self, utterance: Utterance, synthesize: SynthesizeFn) -> None:
         if utterance.cancel_requested:
@@ -233,7 +273,9 @@ class PlaybackQueue:
         else:
             self._finalize(utterance, UtteranceState.CANCELLED)
 
-    def _process_chunked(self, utterance: Utterance, synthesizers: list[SynthesizeFn]) -> None:
+    def _process_chunked(
+        self, utterance: Utterance, synthesizers: tuple[SynthesizeFn, ...]
+    ) -> None:
         """Speak an utterance as ordered chunks with one clip of look-ahead.
 
         The state machine is unchanged: a single SYNTHESIZING then SPEAKING
@@ -299,6 +341,80 @@ class PlaybackQueue:
                     return  # a chunk failed to synthesize; already finalized
 
         self._finalize(utterance, UtteranceState.FINISHED)
+
+    def _process_streaming(self, utterance: Utterance, open_stream: OpenStreamFn) -> None:
+        """Speak an utterance whose provider emits audio while generating it.
+
+        The two phases the worker has always owned — synthesize, then play —
+        merge here, which is the whole point and also where every threading
+        bug would come from, so the sequencing stays deliberately boring: one
+        thread, no look-ahead, cancellation checked at the same checkpoints,
+        and the SPEAKING transition moved to the arrival of the first chunk
+        (published from the player's own thread of control, i.e. still this
+        one, while it pulls the stream).
+        """
+        if utterance.cancel_requested:
+            self._finalize(utterance, UtteranceState.CANCELLED)
+            return
+
+        if not utterance.transition(UtteranceState.SYNTHESIZING):
+            return
+        self._events.publish("utterance.synthesizing", utterance.snapshot())
+
+        try:
+            stream = open_stream()
+        except SynthesisError as exc:
+            self._finalize(utterance, UtteranceState.FAILED, error=str(exc))
+            return
+        except Exception as exc:
+            logger.exception("Provider crashed opening a stream for utterance %s", utterance.id)
+            self._finalize(utterance, UtteranceState.FAILED, error=f"provider crashed: {exc}")
+            return
+
+        if utterance.cancel_requested:
+            self._finalize(utterance, UtteranceState.CANCELLED)
+            return
+
+        stream.chunks = self._announcing_first_chunk(utterance, stream.chunks)
+        try:
+            completed = self._player.play_stream(stream)
+        except SynthesisError as exc:
+            # Raised from inside the iterator: the engine died mid-stream.
+            # Whatever was already emitted stays played — there is nothing to
+            # un-hear — and the utterance ends failed.
+            self._finalize(utterance, UtteranceState.FAILED, error=str(exc))
+            return
+        except PlaybackError as exc:
+            self._finalize(utterance, UtteranceState.FAILED, error=str(exc))
+            return
+        except Exception as exc:
+            logger.exception("Streaming playback crashed for utterance %s", utterance.id)
+            self._finalize(utterance, UtteranceState.FAILED, error=f"streaming failed: {exc}")
+            return
+
+        if completed and not utterance.cancel_requested:
+            self._finalize(utterance, UtteranceState.FINISHED)
+        else:
+            self._finalize(utterance, UtteranceState.CANCELLED)
+
+    def _announcing_first_chunk(
+        self, utterance: Utterance, chunks: Iterator[bytes]
+    ) -> Iterator[bytes]:
+        """Publish ``utterance.speaking`` when the first chunk is handed over.
+
+        A streamed utterance has no moment where a finished clip exists, so
+        "speaking" means "the first audio is on its way to the player" — which
+        is exactly what a client watching the event stream wants it to mean.
+        """
+        announced = False
+        for chunk in chunks:
+            if not announced:
+                announced = True
+                if not utterance.transition(UtteranceState.SPEAKING):
+                    return
+                # No duration: the length of a stream is not known in advance.
+                self._events.publish("utterance.speaking", utterance.snapshot())
+            yield chunk
 
     def _synthesized(self, utterance: Utterance, produce: SynthesizeFn) -> AudioClip | None:
         """Run a chunk synthesis (a direct call or ``future.result``).

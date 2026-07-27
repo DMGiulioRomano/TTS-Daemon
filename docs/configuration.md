@@ -103,6 +103,37 @@ titles and initials (`Dr.`, `e.g.`); a run-on with no punctuation is hard-split
 so it still pipelines. `/v1/synthesize` (synthesize-to-file) is unaffected — it
 always returns one clip.
 
+#### `speech.streaming`
+
+The floor under chunking. Some engines can emit audio *while* they generate it
+(Piper writes raw PCM to stdout); with streaming on, the gateway pipes those
+chunks straight into the player, so even a **single long sentence** — or any
+text below `chunking.min_chars` — starts playing early instead of waiting for
+its whole synthesis.
+
+| Key       | Default | Meaning                                                                |
+| --------- | ------- | ---------------------------------------------------------------------- |
+| `enabled` | `false` | Opt-in while it earns real-world mileage. Providers without the capability are unaffected either way. |
+
+Things worth knowing before turning it on:
+
+- **Only providers that implement it are affected.** Today that is `piper`;
+  everything else keeps returning complete clips.
+- **It takes precedence over `speech.chunking`** for those providers. The two
+  do the same job at different grains, and running both would split one
+  sentence's audio across two mechanisms for nothing.
+- **The cache still works.** Chunks are accumulated while playing and stored
+  only if the stream completes, so a repeated phrase is still an instant cache
+  hit and an interrupted one is never cached truncated.
+- **Playback needs a command that can read a pipe** (`ffplay`, `mpv`, `paplay`,
+  `aplay`). Without one — a Mac with only `afplay`, say — the stream is
+  buffered and behaves exactly as before.
+- **`interrupt`/`stop` still cut in immediately**, mid-stream, and the engine
+  is killed rather than left synthesizing text nobody will hear.
+- Piper's raw-output flag is spelled `--output_raw` by the classic binary and
+  `--output-raw` by the Python CLI; set `providers.piper.raw_flag` if yours
+  wants the other one.
+
 ### `playback`
 
 | Key       | Default | Meaning                                                              |

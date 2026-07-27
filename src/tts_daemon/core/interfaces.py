@@ -16,7 +16,14 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import ClassVar
 
-from tts_daemon.core.models import AudioClip, AudioFormat, Availability, SynthesisRequest, Voice
+from tts_daemon.core.models import (
+    AudioClip,
+    AudioFormat,
+    AudioStream,
+    Availability,
+    SynthesisRequest,
+    Voice,
+)
 
 
 class TTSProvider(ABC):
@@ -80,6 +87,37 @@ class TTSProvider(ABC):
         """Release resources (subprocesses, HTTP sessions). Idempotent."""
 
 
+class StreamingTTSProvider(ABC):
+    """**Optional** capability: emit audio while it is still being generated.
+
+    Sentence pipelining already cuts time-to-first-sound to about one sentence
+    of synthesis, but the floor under it is a provider that only returns
+    *complete clips*: a single long sentence still waits for all of itself.
+    Engines that can do better (Piper writing raw PCM to stdout, a cloud
+    streaming endpoint) declare it by also inheriting this class.
+
+    It is deliberately a **separate** interface. The three-method
+    :class:`TTSProvider` contract does not become four: a provider that does
+    not implement this is unaffected, keeps returning whole clips, and needs
+    no change. Use :func:`supports_streaming` to ask.
+    """
+
+    @abstractmethod
+    def synthesize_stream(self, request: SynthesisRequest) -> AudioStream:
+        """Start synthesizing and return the audio as it is produced.
+
+        Returning must be cheap — the point is that the caller receives the
+        stream *before* synthesis has finished. Raise
+        :class:`~tts_daemon.core.errors.SynthesisError` from the call for a
+        failure to start, or from iteration for one that happens mid-stream.
+        """
+
+
+def supports_streaming(provider: TTSProvider) -> bool:
+    """Whether ``provider`` implements the optional streaming capability."""
+    return isinstance(provider, StreamingTTSProvider)
+
+
 class AudioPlayer(ABC):
     """An audio output backend.
 
@@ -97,6 +135,16 @@ class AudioPlayer(ABC):
         :class:`~tts_daemon.core.errors.PlaybackError` when playback cannot
         run at all (no output command, unsupported format...).
         """
+
+    def play_stream(self, stream: AudioStream) -> bool:
+        """Play audio as it arrives, with the same contract as :meth:`play`.
+
+        The default implementation drains the stream and plays the assembled
+        clip, so **every** player supports streaming providers correctly — it
+        simply gains nothing. A player that can consume a pipe (see
+        ``players/command.py``) overrides this to start on the first chunk.
+        """
+        return self.play(stream.collect())
 
     @abstractmethod
     def stop(self) -> None:

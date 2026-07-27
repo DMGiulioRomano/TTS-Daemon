@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -18,9 +18,15 @@ from tts_daemon.core.cache import SynthesisCache, cache_key, default_cache_dir
 from tts_daemon.core.chunking import split_into_chunks
 from tts_daemon.core.errors import ProviderUnavailableError
 from tts_daemon.core.events import EventBus
-from tts_daemon.core.interfaces import AudioPlayer, TTSProvider
-from tts_daemon.core.models import AudioClip, SynthesisRequest, Utterance
+from tts_daemon.core.interfaces import (
+    AudioPlayer,
+    StreamingTTSProvider,
+    TTSProvider,
+    supports_streaming,
+)
+from tts_daemon.core.models import AudioClip, AudioFormat, AudioStream, SynthesisRequest, Utterance
 from tts_daemon.core.queue import PlaybackQueue
+from tts_daemon.providers._audio import finalize_wav
 from tts_daemon.providers.registry import ProviderRegistry
 
 logger = logging.getLogger(__name__)
@@ -93,6 +99,12 @@ class SpeechService:
         utterance = Utterance(request, chosen.name)
         if interrupt:
             self._queue.clear()
+        if self._should_stream(chosen):
+            # Streaming and look-ahead chunking are never combined: chunking
+            # exists to overlap synthesis with playback, which is what
+            # streaming does natively and at a finer grain.
+            self._queue.submit_streaming(utterance, lambda: self._stream_cached(chosen, request))
+            return utterance
         chunk_texts = self._plan_chunks(request.text)
         if len(chunk_texts) > 1:
             synthesizers = [
@@ -102,6 +114,59 @@ class SpeechService:
         else:
             self._queue.submit(utterance, lambda: self._synthesize_cached(chosen, request))
         return utterance
+
+    def _should_stream(self, provider: TTSProvider) -> bool:
+        """Whether this utterance takes the streaming path."""
+        return self._config.speech.streaming.enabled and supports_streaming(provider)
+
+    def _stream_cached(self, provider: TTSProvider, request: SynthesisRequest) -> AudioStream:
+        """Open a streaming synthesis, serving and filling the clip cache.
+
+        A cached clip short-circuits the stream entirely (the audio already
+        exists, so there is nothing to wait for). Otherwise the chunks are
+        accumulated as they play and stored **only** if the stream runs to
+        completion — caching a clip truncated by an interrupt would poison
+        every later playback of that text.
+        """
+        request, bypass = self._strip_no_cache(request)
+        assert isinstance(provider, StreamingTTSProvider)  # guarded by _should_stream
+        if self._cache is None or bypass:
+            return provider.synthesize_stream(request)
+
+        key = cache_key(
+            provider=provider.name,
+            fingerprint=provider.synthesis_fingerprint(request),
+            request=request,
+        )
+        cached = self._cache.get(key)
+        if cached is not None:
+            return AudioStream(chunks=iter([cached.data]), format=cached.format)
+
+        stream = provider.synthesize_stream(request)
+        # Note the source iterator is captured here, before the attribute is
+        # rebound: reading ``stream.chunks`` inside the wrapper would make it
+        # iterate itself.
+        stream.chunks = self._caching_chunks(self._cache, key, stream.chunks, stream.format)
+        return stream
+
+    @staticmethod
+    def _caching_chunks(
+        cache: SynthesisCache,
+        key: str,
+        chunks: Iterator[bytes],
+        format_: AudioFormat,
+    ) -> Iterator[bytes]:
+        collected = bytearray()
+        for chunk in chunks:
+            collected += chunk
+            yield chunk
+        # Only reached when the provider's iterator was exhausted normally: an
+        # interrupt abandons this generator, and a failure propagates out of it.
+        data = bytes(collected)
+        if format_ is AudioFormat.WAV:
+            data = finalize_wav(data)
+        if data:
+            cache.put(key, AudioClip(data=data, format=format_))
 
     def _plan_chunks(self, text: str) -> list[str]:
         """Split ``text`` into sentence chunks when pipelining applies.
@@ -142,12 +207,7 @@ class SpeechService:
         provider never sees it and rejects the request as an unknown option),
         whether or not the cache is enabled.
         """
-        bypass = False
-        if NO_CACHE_OPTION in request.options:
-            options = dict(request.options)
-            bypass = bool(options.pop(NO_CACHE_OPTION))
-            request = dataclasses.replace(request, options=options)
-
+        request, bypass = self._strip_no_cache(request)
         if self._cache is None or bypass:
             return provider.synthesize(request)
 
@@ -162,6 +222,19 @@ class SpeechService:
         clip = provider.synthesize(request)
         self._cache.put(key, clip)
         return clip
+
+    @staticmethod
+    def _strip_no_cache(request: SynthesisRequest) -> tuple[SynthesisRequest, bool]:
+        """Remove the gateway-level ``no_cache`` option and report its value.
+
+        Always stripped, whether or not the cache is enabled, so a provider
+        never sees it and rejects the request as an unknown option.
+        """
+        if NO_CACHE_OPTION not in request.options:
+            return request, False
+        options = dict(request.options)
+        bypass = bool(options.pop(NO_CACHE_OPTION))
+        return dataclasses.replace(request, options=options), bypass
 
     def stop(self) -> int:
         """Cancel pending speech and interrupt playback; returns count affected."""

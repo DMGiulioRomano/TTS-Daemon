@@ -136,14 +136,13 @@ playback worker. The rules, enforced by comment and test:
   for slow consumers). Event payloads are snapshots taken at publish time
   and are authoritative; cross-event ordering is best-effort.
 
-### Whole clips, and sentence-level pipelining
+### Whole clips, sentence-level pipelining, and streaming
 
-Providers return a complete `AudioClip` — never a stream. True audio
-streaming would lower time-to-first-sound for long texts, but it infects
-every interface it touches (provider, queue, player, interruption, the HTTP
-API) with chunk lifecycle concerns.
+Providers return a complete `AudioClip` by default — the contract stays
+"complete text in, complete clip out", because chunk lifecycles infect every
+interface they touch (provider, queue, player, interruption, the HTTP API).
 
-For long texts the gateway instead pipelines at **sentence granularity**
+For long texts the gateway pipelines at **sentence granularity**
 (`speech.chunking`), which buys most of the latency win without any of that
 cost: the service splits the text into sentences (`core/chunking.py`, a pure
 regex splitter) and submits them as one chunked utterance; the worker speaks
@@ -154,8 +153,35 @@ complete text and returns a complete clip, and the utterance keeps one id and
 the same `QUEUED → SYNTHESIZING → SPEAKING → FINISHED` state machine — a
 chunked run just adds an optional `utterance.progress` event per sentence.
 Disabling `speech.chunking` (or a text below `min_chars`) restores exactly
-one clip per utterance. A true streaming *provider* port could still be added
-later without disturbing this one.
+one clip per utterance.
+
+Under that floor sits **provider-level streaming** (`speech.streaming`, off by
+default), for engines that can emit audio while they are still generating it —
+Piper writing raw PCM to stdout, today. It is a separate, **optional**
+capability (`StreamingTTSProvider.synthesize_stream`), so the three-method
+`TTSProvider` contract does not grow a fourth method and a provider that
+ignores it is unaffected. What changes when it is on:
+
+- The worker's two phases merge. `PlaybackQueue.submit_streaming` hands the
+  player an `AudioStream` and the player pulls chunks from the provider, so no
+  complete clip exists at any point. Sequencing stays deliberately boring —
+  one thread, no look-ahead, the same cancellation checkpoints.
+- `speaking` is published when the **first chunk** reaches the player, which
+  is why providers attach the WAV header to the first audio chunk rather than
+  emitting it alone: 44 bytes of metadata are not a sound.
+- The lifecycle a client sees is otherwise identical — same id, same states,
+  same events; a streamed utterance simply has no `duration_seconds`, because
+  the length of a stream is not known in advance.
+- Streaming and sentence chunking are **never combined**: look-ahead chunking
+  exists to overlap synthesis with playback, which is what streaming does
+  natively and at a finer grain. Streaming wins when both would apply.
+- The cache still works: chunks are accumulated as they play and stored only
+  if the stream runs to completion, so the second occurrence of a phrase is an
+  instant cache hit and an interrupted one never leaves a truncated clip
+  behind.
+- A player that cannot consume a pipe falls back to buffering the stream
+  (`AudioPlayer.play_stream`'s default), so every player stays correct — it
+  just gains nothing.
 
 ## Providers
 

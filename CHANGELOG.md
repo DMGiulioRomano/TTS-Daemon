@@ -27,6 +27,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A new stdlib-only `tts_daemon.capture` module, no new runtime dependency, and
   hotkey recipes for Hammerspoon, GNOME, sway/i3 and KDE in
   `docs/reading-the-screen.md`.
+- **Streaming synthesis at the provider level** (#37), the real floor under
+  sentence pipelining's time-to-first-sound. Pipelining got a *paragraph*
+  speaking in about one sentence of synthesis, but a single long sentence — or
+  any text below `speech.chunking.min_chars` — still waited for all of itself,
+  because a provider returned a complete clip. Engines that can emit audio
+  while generating now declare it by implementing the **optional**
+  `StreamingTTSProvider.synthesize_stream`; the three-method `TTSProvider`
+  contract is unchanged and providers without it are unaffected. `piper` gets
+  it first (raw PCM on stdout via `--output_raw`, spellable as
+  `providers.piper.raw_flag`), which covers the default local engine.
+  `AudioPlayer.play_stream` grows a streaming path that feeds a pipe-capable
+  command's stdin as chunks arrive, with the same interruption guarantees —
+  `stop`/`interrupt` kill playback mid-stream and end the engine rather than
+  leaving it synthesizing into the void — and falls back to buffering where no
+  such command exists, so every player stays correct. The utterance lifecycle
+  is unchanged from a client's point of view: same id, same states, same
+  events, with `speaking` published when the **first chunk** plays. The two
+  interactions the issue asked to settle: the **cache** still works (chunks are
+  accumulated while playing and stored only if the stream completes, so a
+  repeat is an instant hit and an interrupted stream is never cached
+  truncated), and streaming **replaces** sentence chunking for an utterance
+  rather than running alongside it. Opt-in via `speech.streaming.enabled`
+  (default off) until it has real-world mileage.
 - **`tts-daemon listen` — hear a remote daemon on your own machine** (#34).
   Playback used to happen wherever the daemon ran, which is exactly backwards
   for the self-hosted audience: they run services on a headless box and sit in
