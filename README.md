@@ -114,9 +114,10 @@ $ tts-daemon read --interrupt        # the primary selection, spoken now
 [4b2f0a91c7de] synthesizing via piper
 ```
 
-`--source clipboard` is the macOS route (it has no primary selection) and
-`--source stdin` composes with pipes. Hotkey recipes for macOS, GNOME and
-sway are in
+`--source clipboard` is the macOS route (it has no primary selection),
+`--source stdin` composes with pipes, and `--source region` drags a rectangle
+and OCRs it — for anything that is a *picture* of text. Hotkey recipes for
+macOS, GNOME and sway are in
 [docs/reading-the-screen.md](docs/reading-the-screen.md).
 
 ### Or open the playground
@@ -242,7 +243,7 @@ data: {"type":"utterance.speaking","data":{"id":"315bd4f23a74","state":"speaking
 - **Claude Code** — a [hook script](integrations/claude-code) that reads
   Claude's replies and notifications aloud.
 - **Your desktop** — `tts-daemon read` on a hotkey speaks the current
-  selection or the clipboard, in any application.
+  selection, the clipboard, or a region you drag (OCR'd), in any application.
   See [docs/reading-the-screen.md](docs/reading-the-screen.md).
 - **Terminal** — the `tts-daemon` CLI (`speak`, `read`, `stop`, `status`,
   `voices`, `providers`, `synthesize`), plus
@@ -305,7 +306,7 @@ with no gateway changes. Walkthrough: [docs/providers.md](docs/providers.md).
 | | |
 | --- | --- |
 | [docs/installation.md](docs/installation.md) | Install, Piper voices, audio output, service setup |
-| [docs/reading-the-screen.md](docs/reading-the-screen.md) | `tts-daemon read` and hotkey recipes |
+| [docs/reading-the-screen.md](docs/reading-the-screen.md) | `tts-daemon read`, hotkey recipes, region OCR |
 | [docs/configuration.md](docs/configuration.md) | Every option, file + env layering |
 | [docs/api.md](docs/api.md) | REST + WebSocket reference |
 | [docs/architecture.md](docs/architecture.md) | Design, layers, threading model |

@@ -27,6 +27,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A new stdlib-only `tts_daemon.capture` module, no new runtime dependency, and
   hotkey recipes for Hammerspoon, GNOME, sway/i3 and KDE in
   `docs/reading-the-screen.md`.
+- **`tts-daemon read --source region` — drag a rectangle, OCR it, hear it**
+  (#40). Covers everything that is a *picture* of text and therefore cannot be
+  selected: a scanned PDF, a screenshot someone sent you, a slide, a subtitle
+  burned into a video. Per-platform region capture (`screencapture -i -x` on
+  macOS, `maim`/`import`/`scrot` on X11, the `slurp` + `grim` two-step on
+  Wayland) feeding `tesseract`, with `--ocr-lang` (`ita`, `eng+ita`) for the
+  non-English users who need it most; without the flag the locale's language is
+  used *if* tesseract has it installed, since guessing one that is missing would
+  turn working OCR into an error. **Cancelling is not an error** — Escape means
+  no speech and a zero exit, which needs more than the exit status to detect
+  (`screencapture` exits `0` and simply writes no file, while the X11 tools exit
+  non-zero, so "no file, or an empty one" is the signal). The screenshot lives
+  in a `TemporaryDirectory` that is gone when the command exits on every path;
+  a picture of someone's screen must not be left behind in `/tmp`. Interactive
+  capture gets its own much longer timeout — it is waiting for a human, not for
+  a program. Deliberately scoped to a *dragged region*: OCR has no reliable
+  reading order, so a whole-screen capture would read the menu bar and the clock
+  alongside what you wanted, and `region` is therefore never something `auto`
+  falls into.
 - **`install.sh` sets up a macOS launchd user agent**, matching the Linux
   systemd path so the daemon starts with your session on both platforms (#36).
   Writes `~/Library/LaunchAgents/io.github.dmgiulioromano.tts-daemon.plist`

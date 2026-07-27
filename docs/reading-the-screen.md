@@ -23,6 +23,7 @@ It needs a gateway running (`tts-daemon serve`) and reaches it exactly like
 | `selection` | the X11/Wayland **primary selection** — whatever is highlighted right now |
 | `clipboard` | the clipboard (what you last copied)                                  |
 | `stdin`     | piped text, so the command composes with everything else              |
+| `region`    | drag a rectangle, OCR it — see [below](#reading-a-picture-of-text-region) |
 
 `auto` never triggers anything interactive. It will not fall through to a
 screenshot overlay because your clipboard happened to be empty — a program that
@@ -65,8 +66,8 @@ tts-daemon read --source clipboard --interrupt
   it were a sentence, which sounds broken on any copied prose. Paragraph breaks
   survive, and list items keep their own lines so a bullet list does not become
   one run-on sentence.
-- Nothing selected or an empty clipboard prints a note on stderr and exits
-  **0**. A key you may press by accident should not beep an
+- Nothing selected, an empty clipboard, or a cancelled region all print a note
+  on stderr and exit **0**. A key you may press by accident should not beep an
   error at you.
 
 ## `--interrupt` is what you want on a hotkey
@@ -134,11 +135,54 @@ installed; on X11, `xclip` or `xsel`.
 ```
 bindsym $mod+r exec /home/you/.local/bin/tts-daemon read --interrupt
 bindsym $mod+Shift+r exec /home/you/.local/bin/tts-daemon stop
+# drag a region and hear it (needs grim, slurp and tesseract):
+bindsym $mod+Shift+o exec /home/you/.local/bin/tts-daemon read --source region --interrupt
 ```
 
 ### KDE Plasma
 
 System Settings → Shortcuts → *Add Command* → same command lines as above.
+
+## Reading a picture of text (`region`)
+
+Everything above is about text you can *select*. `--source region` covers the
+rest: a scanned PDF, a screenshot someone sent you, a slide, a subtitle burned
+into a video, a native app that will not let you select anything.
+
+```sh
+tts-daemon read --source region --interrupt
+tts-daemon read --source region --ocr-lang ita     # OCR in Italian
+tts-daemon read --source region --ocr-lang eng+ita # both at once
+```
+
+You drag a rectangle; the region is OCR'd with [tesseract] and spoken. Pressing
+Escape cancels: no speech, no error, exit 0. The screenshot lives in a temporary
+directory that is deleted when the command exits, whatever happened — a picture
+of your screen is not something to leave lying around in `/tmp`.
+
+What you need installed:
+
+| Platform | Screenshot tool                       | Install                         |
+| -------- | ------------------------------------- | ------------------------------- |
+| macOS    | `screencapture`                       | ships with macOS                |
+| X11      | `maim`, ImageMagick `import`, `scrot` | `apt install maim`              |
+| Wayland  | `grim` **and** `slurp`                | `apt install grim slurp`        |
+| all      | `tesseract`                           | `brew install tesseract` / `apt install tesseract-ocr` |
+
+`--ocr-lang` takes tesseract's spelling (`eng`, `ita`, `deu`, `eng+ita`), and
+each language needs its data installed (`apt install tesseract-ocr-ita`, or
+`brew install tesseract-lang`). Without the flag the command uses your locale's
+language *if* tesseract has it, and otherwise leaves tesseract on its default —
+guessing a language that is not installed would turn working OCR into an error.
+
+### The honest caveat
+
+OCR returns text blocks with **no reliable reading order**. On a dragged region
+of a single column of prose it is good. Pointed at a whole screen it would
+happily read the menu bar, the clock and the dock alongside what you wanted —
+which is exactly why this is scoped to a region you drag, and why full-screen
+reading is not offered. That needs layout analysis, which is a different and
+much larger problem.
 
 ## Not this
 
@@ -147,3 +191,4 @@ tree navigation, are a different product. On Linux the honest path to the latter
 is a speech-dispatcher output module, so Orca speaks *through* this gateway —
 not a screen reader reimplemented here.
 
+[tesseract]: https://github.com/tesseract-ocr/tesseract

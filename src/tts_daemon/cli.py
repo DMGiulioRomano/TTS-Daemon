@@ -93,6 +93,11 @@ def build_parser() -> argparse.ArgumentParser:
         f"(default: {capture.DEFAULT_MAX_CHARS}; 0 disables)",
     )
     read.add_argument(
+        "--ocr-lang",
+        metavar="LANG",
+        help="language for --source region, in tesseract's spelling (ita, eng, eng+ita)",
+    )
+    read.add_argument(
         "--print",
         action="store_true",
         dest="print_only",
@@ -250,7 +255,7 @@ def cmd_speak(args: argparse.Namespace) -> int:
 
 def cmd_read(args: argparse.Namespace) -> int:
     """Capture text from the desktop and speak it (the hotkey command)."""
-    text = capture.capture(args.source)
+    text = capture.capture(args.source, ocr_lang=args.ocr_lang)
     spoken, truncated = capture.prepare(text, max_chars=args.max_chars)
 
     if not spoken.strip():

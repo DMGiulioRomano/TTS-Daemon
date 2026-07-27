@@ -25,8 +25,10 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
-#: Sources ``--source`` accepts. ``auto`` tries them in order.
-SOURCES = ("auto", "selection", "clipboard", "stdin")
+#: Sources ``--source`` accepts. ``auto`` tries the non-interactive ones in
+#: order; ``region`` is only ever reached when asked for by name (it opens a
+#: screenshot overlay, which nothing should do unprompted).
+SOURCES = ("auto", "selection", "clipboard", "stdin", "region")
 
 #: Platform keys for the tool tables below.
 DARWIN = "darwin"
@@ -118,13 +120,14 @@ def capture(
     source: str,
     *,
     platform: str | None = None,
+    ocr_lang: str | None = None,
     timeout: float = DEFAULT_TIMEOUT,
 ) -> str:
     """Capture text from ``source``.
 
     Returns the captured text, or ``""`` when there is nothing to read (an
-    empty selection, an empty clipboard). Raises :class:`CaptureError` when the
-    capture could not be attempted at all.
+    empty selection, an empty clipboard, a cancelled region). Raises
+    :class:`CaptureError` when the capture could not be attempted at all.
     """
     platform = platform or detect_platform()
     if source == "stdin":
@@ -133,6 +136,12 @@ def capture(
         return capture_selection(platform=platform, timeout=timeout)
     if source == "clipboard":
         return capture_clipboard(platform=platform, timeout=timeout)
+    if source == "region":
+        # Imported here so the OCR machinery (and its own tool tables) stays
+        # out of the way of the common, non-interactive sources.
+        from tts_daemon.ocr import capture_region
+
+        return capture_region(platform=platform, lang=ocr_lang)
     if source == "auto":
         return _capture_auto(platform=platform, timeout=timeout)
     raise CaptureError(f"Unknown capture source {source!r} (expected one of: {', '.join(SOURCES)})")
@@ -141,9 +150,9 @@ def capture(
 def _capture_auto(*, platform: str, timeout: float) -> str:
     """stdin when piped, then the selection, then the clipboard.
 
-    Never anything interactive: a program that pops something up because a
-    clipboard happened to be empty would be an alarming thing to have on a
-    hotkey.
+    Never anything interactive: falling through to a screenshot overlay
+    because a clipboard happened to be empty would be an alarming thing for a
+    program to do unasked, so ``region`` is deliberately not in this chain.
     """
     if not sys.stdin.isatty():
         piped = read_stdin()
