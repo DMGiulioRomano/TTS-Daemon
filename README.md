@@ -245,8 +245,11 @@ data: {"type":"utterance.speaking","data":{"id":"315bd4f23a74","state":"speaking
 - **Your desktop** — `tts-daemon read` on a hotkey speaks the current
   selection, the clipboard, or a region you drag (OCR'd), in any application.
   See [docs/reading-the-screen.md](docs/reading-the-screen.md).
-- **Terminal** — the `tts-daemon` CLI (`speak`, `read`, `stop`, `status`,
-  `voices`, `providers`, `synthesize`), plus
+- **Another machine** — `tts-daemon listen` follows a remote gateway and plays
+  its speech on *your* speakers, so the daemon can live on a headless server.
+  See [docs/installation.md](docs/installation.md#daemon-on-a-server-ears-on-a-laptop).
+- **Terminal** — the `tts-daemon` CLI (`speak`, `read`, `listen`, `stop`,
+  `status`, `voices`, `providers`, `synthesize`), plus
   [shell aliases](examples/README.md).
 - **Your code** — a zero-dependency Python client
   (`tts_daemon.client.GatewayClient`) and [examples](examples) for REST and

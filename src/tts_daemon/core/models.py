@@ -34,12 +34,32 @@ class AudioFormat(str, Enum):
         """File suffix (including the dot) used for temporary files."""
         return f".{self.value}"
 
+    @classmethod
+    def from_media_type(cls, media_type: str) -> AudioFormat:
+        """The format a ``Content-Type`` names, for clients reading audio back.
+
+        Parameters after the type (``audio/wav; charset=…``) are ignored, and
+        an unrecognized type falls back to WAV — the format every provider
+        that does not say otherwise produces.
+        """
+        base = media_type.split(";")[0].strip().lower()
+        return _FORMATS_BY_MEDIA_TYPE.get(base, cls.WAV)
+
 
 _MEDIA_TYPES: dict[AudioFormat, str] = {
     AudioFormat.WAV: "audio/wav",
     AudioFormat.MP3: "audio/mpeg",
     AudioFormat.OGG: "audio/ogg",
     AudioFormat.FLAC: "audio/flac",
+}
+
+#: The reverse map, plus the aliases servers and browsers also use.
+_FORMATS_BY_MEDIA_TYPE: dict[str, AudioFormat] = {
+    **{media_type: fmt for fmt, media_type in _MEDIA_TYPES.items()},
+    "audio/x-wav": AudioFormat.WAV,
+    "audio/wave": AudioFormat.WAV,
+    "audio/mp3": AudioFormat.MP3,
+    "audio/x-flac": AudioFormat.FLAC,
 }
 
 

@@ -74,6 +74,26 @@ class GatewayClient:
         speed: float | None = None,
         options: dict[str, Any] | None = None,
     ) -> bytes:
+        audio, _ = self.synthesize_audio(
+            text, provider=provider, voice=voice, speed=speed, options=options
+        )
+        return audio
+
+    def synthesize_audio(
+        self,
+        text: str,
+        *,
+        provider: str | None = None,
+        voice: str | None = None,
+        speed: float | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> tuple[bytes, str]:
+        """Synthesize and return ``(audio, content_type)``.
+
+        The content type matters to any caller that has to *play* the bytes
+        rather than save them (``tts-daemon listen``), since providers return
+        different container formats.
+        """
         body: dict[str, Any] = {"text": text}
         if provider:
             body["provider"] = provider
@@ -83,7 +103,7 @@ class GatewayClient:
             body["speed"] = speed
         if options:
             body["options"] = options
-        return self._request_raw("POST", "/v1/synthesize", body)
+        return self._request_response("POST", "/v1/synthesize", body)
 
     def stop(self) -> dict[str, Any]:
         return self._request("POST", "/v1/stop", {})
@@ -115,6 +135,13 @@ class GatewayClient:
             raise GatewayClientError(f"Server returned invalid JSON for {path}: {exc}") from exc
 
     def _request_raw(self, method: str, path: str, body: dict[str, Any] | None = None) -> bytes:
+        payload, _ = self._request_response(method, path, body)
+        return payload
+
+    def _request_response(
+        self, method: str, path: str, body: dict[str, Any] | None = None
+    ) -> tuple[bytes, str]:
+        """Perform the request, returning the body and its content type."""
         url = self.base_url + path
         data = None
         headers = {"Accept": "application/json"}
@@ -126,7 +153,8 @@ class GatewayClient:
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                return response.read()
+                content_type = response.headers.get("Content-Type", "application/octet-stream")
+                return response.read(), content_type
         except urllib.error.HTTPError as exc:
             detail = _error_detail(exc)
             raise GatewayClientError(

@@ -27,6 +27,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A new stdlib-only `tts_daemon.capture` module, no new runtime dependency, and
   hotkey recipes for Hammerspoon, GNOME, sway/i3 and KDE in
   `docs/reading-the-screen.md`.
+- **`tts-daemon listen` — hear a remote daemon on your own machine** (#34).
+  Playback used to happen wherever the daemon ran, which is exactly backwards
+  for the self-hosted audience: they run services on a headless box and sit in
+  front of a laptop. A listener follows the gateway's SSE event stream (no extra
+  dependency in a client that may be installed without the server extras),
+  fetches each utterance's audio from `/v1/synthesize` as it becomes current,
+  and plays it through the same `players/` adapters the server uses — so format
+  routing, interruption and the "no playback command found" hint all come for
+  free. `stop`/`interrupt` cross the wire and cut playback off promptly instead
+  of waiting for the clip to drain, because `queue.cleared` is published on
+  every clear even when the server's own queue was empty. Reconnects with
+  backoff and says so once rather than in a loop; `Ctrl-C` leaves no orphaned
+  player process. Listeners are **subscribers, not consumers** — several may run
+  at once and each hears everything, since nothing about them is stored
+  server-side. The documented topology is a server with `playback.backend: null`
+  whose listeners are the only output (`speaking` then means "handed to
+  listeners"); a server that also plays locally works too, with the listener as
+  a best-effort echo. Documented in `docs/installation.md` as "daemon on a
+  server, ears on a laptop", with the note that this is exactly the case for
+  `server.auth_token`.
 - **`tts-daemon read --source region` — drag a rectangle, OCR it, hear it**
   (#40). Covers everything that is a *picture* of text and therefore cannot be
   selected: a scanned PDF, a screenshot someone sent you, a slide, a subtitle

@@ -119,6 +119,20 @@ def build_parser() -> argparse.ArgumentParser:
     _add_url(synthesize)
     synthesize.set_defaults(handler=cmd_synthesize)
 
+    listen = subparsers.add_parser(
+        "listen",
+        help="play a remote gateway's speech on this machine",
+        description="Follow a gateway's event stream and play its utterances here. "
+        "The daemon can then run on a headless box while you hear it on your laptop.",
+    )
+    listen.add_argument(
+        "--config",
+        metavar="PATH",
+        help="config file for *local* playback settings (playback.backend / command)",
+    )
+    _add_url(listen)
+    listen.set_defaults(handler=cmd_listen)
+
     stop = subparsers.add_parser("stop", help="stop playback and clear the queue")
     _add_url(stop)
     stop.set_defaults(handler=cmd_stop)
@@ -302,6 +316,31 @@ def cmd_synthesize(args: argparse.Namespace) -> int:
         Path(args.output).write_bytes(audio)
         print(f"wrote {len(audio)} bytes to {args.output}")
     return 0
+
+
+def cmd_listen(args: argparse.Namespace) -> int:
+    """Play a remote gateway's speech through this machine's speakers."""
+    # Imported lazily: this is the only client subcommand that needs the
+    # players (and therefore the config layer).
+    from tts_daemon.config import load_config
+    from tts_daemon.listener import build_listener, check_reachable
+    from tts_daemon.players import create_player
+
+    version = check_reachable(args.url, token=args.token)
+    player = create_player(load_config(args.config).playback)
+    availability = player.availability()
+    if not availability.available:
+        print(f"error: local playback is unavailable: {availability.reason}", file=sys.stderr)
+        return 1
+
+    print(f"listening to {args.url} (gateway {version}) — Ctrl-C to stop")
+    listener = build_listener(
+        args.url,
+        token=args.token,
+        player=player,
+        announce=lambda line: print(line, flush=True),
+    )
+    return listener.run()
 
 
 def cmd_stop(args: argparse.Namespace) -> int:

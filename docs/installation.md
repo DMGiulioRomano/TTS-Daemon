@@ -224,6 +224,55 @@ playback:
 `GET /v1/status` reports `playback_available`, and unavailable playback
 comes with an explanation in the server log.
 
+## Daemon on a server, ears on a laptop
+
+Playback happens on the machine the daemon runs on, which is backwards if the
+daemon lives on a headless box and you sit in front of a laptop. `tts-daemon
+listen` fixes that: it follows the gateway's event stream and plays each
+utterance **locally**, through the same playback commands the server would have
+used.
+
+On the server, turn its own playback off — it has no sound device anyway — and
+bind somewhere the laptop can reach:
+
+```yaml
+# ~/.config/tts-daemon/config.yaml on the server
+server:
+  host: 0.0.0.0
+  auth_token: "…"      # see the security note below; this is exactly the case for it
+playback:
+  backend: null        # listeners are the output
+```
+
+On the laptop:
+
+```console
+$ tts-daemon listen --url http://server.lan:5111 --token "…"
+listening to http://server.lan:5111 (gateway 0.2.1) — Ctrl-C to stop
+▶ [82c28a5f2fb2] Deploy finished on prod
+```
+
+Anything that speaks to the server — a script, the Claude Code hook, another
+laptop's `tts-daemon speak` — now comes out of your speakers. `stop` and
+`interrupt` cross the wire too: they cut off the clip playing locally rather
+than waiting for it to drain.
+
+A few properties worth knowing:
+
+- **Listeners are subscribers, not consumers.** Run several and each hears
+  everything; nothing is stored server-side about them, which is what makes
+  that possible.
+- With `playback.backend: null` on the server, `speaking` means "handed to
+  listeners". If you leave the server's own playback on instead, that works
+  too — the listener is then a best-effort echo, slightly behind it.
+- A listener reconnects with backoff when the server restarts, and says so
+  once rather than in a loop.
+- `--config` points at a config file for the *local* playback settings, if you
+  want to pin the player command on the laptop.
+
+**This is the topology that most needs `server.auth_token`.** A gateway on
+`0.0.0.0` with no token lets anyone on the network make your laptop talk.
+
 ## Running as a service (optional)
 
 The install script sets either of these up for you — `install.sh --service`

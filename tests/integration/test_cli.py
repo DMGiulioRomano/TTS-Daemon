@@ -24,6 +24,7 @@ class TestParser:
             ["speak", "hello", "world", "--interrupt", "--wait", "--speed", "1.5"],
             ["read", "--source", "selection", "--interrupt", "--max-chars", "500"],
             ["read", "--print"],
+            ["listen", "--url", "http://server.lan:5111", "--token", "abc"],
             ["synthesize", "hi", "-o", "out.wav", "--provider", "tone"],
             ["stop", "--token", "abc"],
             ["status", "--json"],
