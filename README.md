@@ -18,6 +18,7 @@
 
 <p align="center">
   <a href="https://dmgiulioromano.github.io/TTS-Daemon/samples/">🔊 Hear it</a> ·
+  <a href="https://dmgiulioromano.github.io/TTS-Daemon/">Website</a> ·
   <a href="#install">Install</a> ·
   <a href="#the-api-in-30-seconds">API</a> ·
   <a href="#included-integrations">Integrations</a> ·

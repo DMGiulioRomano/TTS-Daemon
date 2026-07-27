@@ -1,0 +1,39 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+  html,body{margin:0;padding:0;width:1280px;height:640px;}
+  body{
+    font:16px/1.5 system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;
+    background:#0d1117; color:#e5e7eb; display:flex; flex-direction:column;
+    justify-content:center; padding:0 88px; box-sizing:border-box; position:relative;
+    overflow:hidden;
+  }
+  .glow{position:absolute; width:900px; height:900px; right:-260px; top:-320px;
+        background:radial-gradient(circle,rgba(99,102,241,.28),transparent 62%);}
+  .logo{display:flex; align-items:center; gap:22px; margin-bottom:30px; z-index:1;}
+  .mark{width:88px;height:88px;flex:none;}
+  .name{font-size:52px;font-weight:800;letter-spacing:-1.5px;}
+  .name span{color:#818cf8;}
+  h1{font-size:50px;line-height:1.14;margin:0 0 22px;max-width:23ch;letter-spacing:-1.5px;z-index:1;}
+  p{font-size:27px;color:#9ca3af;margin:0;max-width:40ch;z-index:1;}
+  .chips{display:flex;gap:11px;margin-top:34px;z-index:1;flex-wrap:wrap;}
+  .chip{border:1px solid #30363d;border-radius:999px;padding:8px 20px;font-size:21px;color:#c9d1d9;}
+  .chip.on{border-color:#818cf8;color:#c7d2fe;}
+</style></head><body>
+<div class="glow"></div>
+<div class="logo">
+  <svg class="mark" viewBox="0 0 132 140" xmlns="http://www.w3.org/2000/svg">
+    <rect x="10" y="14" width="112" height="112" rx="26" fill="#6366f1"/>
+    <path d="M36 50 L58 70 L36 90" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M78 56 A20 20 0 0 1 78 84" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" opacity="0.95"/>
+    <path d="M92 46 A34 34 0 0 1 92 94" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" opacity="0.7"/>
+    <path d="M106 36 A48 48 0 0 1 106 104" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" opacity="0.45"/>
+  </svg>
+  <div class="name">tts<span>-</span>daemon</div>
+</div>
+<h1>Send text from anywhere. Hear it on your machine.</h1>
+<p>A local text-to-speech gateway with six interchangeable engines behind one API.</p>
+<div class="chips">
+  <span class="chip on">piper</span><span class="chip on">kokoro</span>
+  <span class="chip on">edge</span><span class="chip">openai</span>
+  <span class="chip">elevenlabs</span><span class="chip">tone</span>
+</div>
+</body></html>

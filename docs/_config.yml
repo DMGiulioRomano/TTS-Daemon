@@ -1,0 +1,19 @@
+# GitHub Pages (Deploy from a branch -> main -> /docs) runs Jekyll over this
+# folder, which by default publishes *every* file in it — including the .md
+# documentation and the launch kit — at guessable URLs, and lets search engines
+# index them.
+#
+# The documentation pages are fine to serve that way. The launch kit is not:
+# `docs/launch/` holds the announcement copy, the pre-drafted FAQ answers and
+# the Reddit posts. They are already public in a public repository, so this is
+# not a leak — but "a file in a repo" and "a browsable, indexable page on the
+# project's website" are different levels of discoverability, and the launch
+# copy should not be one of them. Excluding it is that decision, made
+# deliberately rather than discovered later.
+exclude:
+  - launch
+
+# The site is hand-written HTML; nothing here needs a theme or a layout engine.
+# Keeping this file minimal means Jekyll copies index.html and samples/ through
+# untouched.
+plugins: []

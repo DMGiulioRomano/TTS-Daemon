@@ -27,6 +27,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A new stdlib-only `tts_daemon.capture` module, no new runtime dependency, and
   hotkey recipes for Hammerspoon, GNOME, sway/i3 and KDE in
   `docs/reading-the-screen.md`.
+- **A landing page at the GitHub Pages root** (`docs/index.html`, #41). The
+  site had exactly one page — `/samples/` — and a dead root, so anyone who
+  trimmed the samples URL out of curiosity, or clicked the repo's *Website*
+  field, landed on nothing. The page does the one thing a README structurally
+  cannot: **it makes a sound above the fold**, with a labelled play button on
+  clips already committed under `docs/samples/audio/` — no install, no
+  scrolling, no second click — alongside the logo, the tagline and the three
+  install one-liners as copy buttons. Below: what it is in two sentences, the
+  engine table, the demo GIF, the playground screenshot, the integrations, and
+  links out. It also carries **Open Graph and Twitter card tags** pointing at a
+  committed 1280×640 image (`docs/assets/og.png`, regenerable from
+  `assets/og-card.html`), so a link to the site finally unfurls as something.
+  `/samples/` stays its own page — it is the full engine-by-engine comparison
+  and the README links straight to it — and the landing page carries a taster
+  plus a prominent link to it, rather than two pages that both half-do it.
+  Zero build step and zero external requests (inline CSS/JS, self-hosted
+  assets, no CDN, no fonts, no analytics): a page whose pitch is "your text
+  never leaves your machine" cannot phone home to render itself. Dark/light via
+  `prefers-color-scheme`, responsive down to a phone, keyboard-navigable, with
+  real labels on the audio — an inaccessible marketing site for a speech
+  project is the kind of irony people screenshot. `docs/_config.yml` keeps the
+  launch kit out of the published site, and `docs/releasing.md` gains a step to
+  re-read the page's claims at every release, since nothing regenerates them.
 - **Streaming synthesis at the provider level** (#37), the real floor under
   sentence pipelining's time-to-first-sound. Pipelining got a *paragraph*
   speaking in about one sentence of synthesis, but a single long sentence — or
@@ -121,6 +144,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The logo still said `tts-gateway`.** The wordmark in `assets/logo.svg` and
+  `assets/logo-dark.svg` — the first thing anyone sees at the top of the README
+  — was missed by the rename in #26, as was the heading on the audio samples
+  page. (`assets/demo.gif` and `assets/hook.gif` still show the old command
+  name too; those need re-recording with `vhs`, which is not something a PR can
+  do.)
 - **README no longer undersells what ships.** It presented Kokoro as a future
   engine ("new engines (Kokoro, XTTS, cloud APIs...) drop in") when six
   providers are already shipping, claimed **four** runtime dependencies when
