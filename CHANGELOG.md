@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **`install.sh` sets up a macOS launchd user agent**, matching the Linux
+  systemd path so the daemon starts with your session on both platforms (#36).
+  Writes `~/Library/LaunchAgents/io.github.dmgiulioromano.tts-daemon.plist`
+  (`RunAtLoad` + `KeepAlive`, logging to `~/Library/Logs/tts-daemon.log`) and
+  loads it with `launchctl bootstrap gui/$(id -u)`, not the deprecated
+  `launchctl load`. Re-running replaces and reloads it cleanly (`bootout` then
+  `bootstrap`, since bootstrapping a loaded label is an error rather than a
+  reload); `--uninstall` boots it out and removes the plist, and `--purge` also
+  deletes the log. No `sudo` — a **user** agent, like the rest of the script.
+  The plist pins an explicit `PATH` including `~/.local/bin` and Homebrew,
+  without which an agent's minimal environment starts the daemon but leaves it
+  unable to find `piper`. The prompt and flags are now platform-neutral —
+  `--service`/`--no-service` and `TTS_DAEMON_SETUP_SERVICE`, with
+  `--systemd`/`--no-systemd` and `TTS_DAEMON_SETUP_SYSTEMD` still accepted.
+
 ### Changed
 
 - **OpenAI-compat `response_format` now negotiates against what the resolved

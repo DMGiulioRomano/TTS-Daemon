@@ -5,8 +5,9 @@
 #
 # It installs the `tts-daemon` gateway (isolated with pipx when present, else
 # `pip install --user`), then optionally installs the Piper engine, downloads a
-# default voice for your locale, and — on Linux — sets up a systemd user
-# service. It never uses sudo and never mutates system directories: everything
+# default voice for your locale, and sets up a user service that starts the
+# daemon with your session — a systemd user unit on Linux, a launchd user agent
+# on macOS. It never uses sudo and never mutates system directories: everything
 # lands in your user environment.
 #
 # The script is POSIX sh and idempotent: re-running upgrades in place and skips
@@ -21,7 +22,9 @@
 # Options:
 #   --with-piper / --no-piper     install (or skip) the piper-tts engine
 #   --voice ID / --no-voice       download (or skip) a specific Piper voice
-#   --systemd / --no-systemd      set up (or skip) the systemd user service (Linux)
+#   --service / --no-service      set up (or skip) the user service
+#                                 (systemd on Linux, launchd on macOS;
+#                                  --systemd/--no-systemd still work)
 #   --from-source                 install from the git repo instead of PyPI
 #   --yes, -y                     assume "yes" for every prompt
 #   --uninstall [--purge]         remove the gateway (and, with --purge, its data)
@@ -33,6 +36,11 @@ PKG="tts-daemon"
 DEFAULT_VOICE="en_US-lessac-medium"
 
 OS=$(uname -s)
+
+# launchd (macOS) user agent: reverse-DNS label, its plist, and its log.
+LAUNCHD_LABEL="io.github.dmgiulioromano.tts-daemon"
+LAUNCHD_PLIST="$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist"
+LAUNCHD_LOG="$HOME/Library/Logs/tts-daemon.log"
 
 # Where the venv fallback (no pipx) lives, and where we expose its commands.
 LOCAL_BIN="$HOME/.local/bin"
@@ -46,7 +54,8 @@ ASSUME_YES="${TTS_DAEMON_ASSUME_YES:-0}"
 FROM_SOURCE=0
 WANT_PIPER="${TTS_DAEMON_INSTALL_PIPER:-ask}"     # ask | yes | no
 WANT_VOICE="${TTS_DAEMON_INSTALL_VOICE:-ask}"     # ask | yes | no
-WANT_SYSTEMD="${TTS_DAEMON_SETUP_SYSTEMD:-ask}"   # ask | yes | no
+# TTS_DAEMON_SETUP_SYSTEMD is the pre-launchd spelling, still honoured.
+WANT_SERVICE="${TTS_DAEMON_SETUP_SERVICE:-${TTS_DAEMON_SETUP_SYSTEMD:-ask}}"  # ask | yes | no
 VOICE_ID="${TTS_DAEMON_VOICE:-}"
 PATH_BEFORE=""
 
@@ -59,8 +68,12 @@ die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 usage() {
     printf '%s\n' \
         "usage: install.sh [--with-piper|--no-piper] [--voice ID|--no-voice]" \
-        "                  [--systemd|--no-systemd] [--from-source] [--yes]" \
+        "                  [--service|--no-service] [--from-source] [--yes]" \
         "                  [--uninstall [--purge]] [-h|--help]" \
+        "" \
+        "--service sets up a user service that starts the daemon with your" \
+        "session: a systemd user unit on Linux, a launchd agent on macOS." \
+        "(--systemd/--no-systemd remain accepted as the old spelling.)" \
         "" \
         "Run with no options to install the gateway and be prompted for the rest."
 }
@@ -282,22 +295,58 @@ check_playback() {
     return 1
 }
 
-# ---------------------------------------------------------------- systemd
+# ---------------------------------------------------------------- service
+#
+# "Start the daemon with my session" means a systemd user unit on Linux and a
+# launchd user agent on macOS. Both are *user* services (no sudo, no system
+# directories); everything platform-specific lives in one function per platform
+# behind the two dispatchers, setup_service and remove_service.
 
 systemd_unit_path() {
     printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/tts-daemon.service"
 }
 
+# The installed console script, as an absolute path: pipx, the fallback venv and
+# `pip --user` each put it somewhere different, and both service managers need
+# the resolved path rather than a name looked up on PATH.
+resolve_bin() {
+    resolved=$(command -v tts-daemon 2>/dev/null || true)
+    [ -n "$resolved" ] || resolved="$LOCAL_BIN/tts-daemon"
+    printf '%s\n' "$resolved"
+}
+
+# Dispatch to the service manager this platform actually has.
+setup_service() {
+    case $OS in
+        Linux) setup_systemd ;;
+        Darwin) setup_launchd ;;
+        *) warn "no supported service manager on $OS; start the gateway with 'tts-daemon serve'." ;;
+    esac
+}
+
+remove_service() {
+    case $OS in
+        Linux) remove_systemd ;;
+        Darwin) remove_launchd ;;
+        *) ;;
+    esac
+}
+
+# Whether this platform has a service manager we can offer to configure.
+service_manager_available() {
+    case $OS in
+        Linux) command -v systemctl >/dev/null 2>&1 ;;
+        Darwin) command -v launchctl >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+
 setup_systemd() {
-    if [ "$OS" != "Linux" ]; then
-        return 0
-    fi
     if ! command -v systemctl >/dev/null 2>&1; then
         warn "systemctl not found; skipping the service setup."
         return 0
     fi
-    bin=$(command -v tts-daemon 2>/dev/null || true)
-    [ -n "$bin" ] || bin="$HOME/.local/bin/tts-daemon"
+    bin=$(resolve_bin)
     unit=$(systemd_unit_path)
     mkdir -p "$(dirname "$unit")"
     cat > "$unit" <<EOF
@@ -321,6 +370,87 @@ EOF
     fi
 }
 
+remove_systemd() {
+    command -v systemctl >/dev/null 2>&1 || return 0
+    unit=$(systemd_unit_path)
+    [ -f "$unit" ] || return 0
+    systemctl --user disable --now tts-daemon 2>/dev/null || true
+    rm -f "$unit"
+    systemctl --user daemon-reload 2>/dev/null || true
+    say "removed the systemd user service"
+}
+
+# PATH for the agent. launchd gives an agent a minimal PATH that contains
+# neither ~/.local/bin nor Homebrew, so a daemon started this way would fail to
+# find `piper` even though it works fine in a terminal.
+launchd_agent_path() {
+    printf '%s\n' "$LOCAL_BIN:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+}
+
+setup_launchd() {
+    if ! command -v launchctl >/dev/null 2>&1; then
+        warn "launchctl not found; skipping the service setup."
+        return 0
+    fi
+    bin=$(resolve_bin)
+    mkdir -p "$(dirname "$LAUNCHD_PLIST")" "$(dirname "$LAUNCHD_LOG")"
+    cat > "$LAUNCHD_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>$LAUNCHD_LABEL</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>$bin</string>
+        <string>serve</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>$(launchd_agent_path)</string>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>$LAUNCHD_LOG</string>
+    <key>StandardErrorPath</key>
+    <string>$LAUNCHD_LOG</string>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+</dict>
+</plist>
+EOF
+    say "wrote $LAUNCHD_PLIST"
+
+    # Idempotent (re)load: boot the old instance out first, since bootstrapping
+    # an already-loaded label is an error rather than a reload. Both calls are
+    # tolerant — bootout fails when nothing is loaded, enable when nothing was
+    # ever disabled, and neither is a problem.
+    launchd_domain="gui/$(id -u)"
+    launchctl bootout "$launchd_domain/$LAUNCHD_LABEL" 2>/dev/null || true
+    launchctl enable "$launchd_domain/$LAUNCHD_LABEL" 2>/dev/null || true
+    if launchctl bootstrap "$launchd_domain" "$LAUNCHD_PLIST" 2>/dev/null; then
+        say "agent started:  launchctl print $launchd_domain/$LAUNCHD_LABEL"
+        say "logs:           tail -f $LAUNCHD_LOG"
+    else
+        warn "could not load the agent now (no GUI session in this shell?)."
+        warn "load it from a desktop login with:"
+        warn "    launchctl bootstrap gui/\$(id -u) $LAUNCHD_PLIST"
+    fi
+}
+
+remove_launchd() {
+    command -v launchctl >/dev/null 2>&1 || return 0
+    [ -f "$LAUNCHD_PLIST" ] || return 0
+    launchctl bootout "gui/$(id -u)/$LAUNCHD_LABEL" 2>/dev/null || true
+    rm -f "$LAUNCHD_PLIST"
+    say "removed the launchd user agent"
+}
+
 # -------------------------------------------------------------- uninstall
 
 # Remove ~/.local/bin/<name> only if it is a symlink we created into the venv,
@@ -337,15 +467,7 @@ remove_our_symlink() {
 
 uninstall() {
     say "uninstalling $PKG"
-    if [ "$OS" = "Linux" ] && command -v systemctl >/dev/null 2>&1; then
-        unit=$(systemd_unit_path)
-        if [ -f "$unit" ]; then
-            systemctl --user disable --now tts-daemon 2>/dev/null || true
-            rm -f "$unit"
-            systemctl --user daemon-reload 2>/dev/null || true
-            say "removed the systemd user service"
-        fi
-    fi
+    remove_service
 
     removed=0
 
@@ -380,6 +502,10 @@ uninstall() {
     cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/tts-daemon"
     if [ "$DO_PURGE" = "1" ]; then
         rm -rf "$data_dir" "$conf_dir" "$cache_dir"
+        # The agent's log is the one file we create outside the XDG dirs.
+        if [ "$OS" = "Darwin" ]; then
+            rm -f "$LAUNCHD_LOG"
+        fi
         say "removed your config, cached clips and downloaded voices."
     else
         say "left your data in place. To remove voices, config and cache too:"
@@ -429,8 +555,9 @@ parse_args() {
                 WANT_VOICE=yes ;;
             --voice=*) VOICE_ID=${1#*=}; WANT_VOICE=yes ;;
             --no-voice) WANT_VOICE=no ;;
-            --systemd) WANT_SYSTEMD=yes ;;
-            --no-systemd) WANT_SYSTEMD=no ;;
+            # --systemd/--no-systemd predate the launchd path; kept working.
+            --service|--systemd) WANT_SERVICE=yes ;;
+            --no-service|--no-systemd) WANT_SERVICE=no ;;
             --from-source) FROM_SOURCE=1 ;;
             -h|--help) usage; exit 0 ;;
             *) warn "unknown option: $1"; usage; exit 2 ;;
@@ -485,13 +612,13 @@ main() {
 
     check_playback || true
 
-    # systemd user service (Linux only; default no when asked — it is opt-in).
-    case $WANT_SYSTEMD in
-        yes) setup_systemd ;;
+    # User service (default no when asked — it is opt-in).
+    case $WANT_SERVICE in
+        yes) setup_service ;;
         no) ;;
-        *) if [ "$OS" = "Linux" ] && command -v systemctl >/dev/null 2>&1; then
-               if confirm "Set up a systemd user service (auto-start on login)?" N; then
-                   setup_systemd
+        *) if service_manager_available; then
+               if confirm "Start the gateway automatically when you log in?" N; then
+                   setup_service
                fi
            fi ;;
     esac

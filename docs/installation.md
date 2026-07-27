@@ -49,7 +49,7 @@ unattended (after `--`, since the script's own arguments come after `sh`):
 | ---- | ------ |
 | `--with-piper` / `--no-piper` | install (or skip) the `piper-tts` engine |
 | `--voice ID` / `--no-voice` | download (or skip) a specific Piper voice |
-| `--systemd` / `--no-systemd` | set up (or skip) the systemd user service (Linux) |
+| `--service` / `--no-service` | set up (or skip) a user service that starts the gateway with your session — systemd on Linux, launchd on macOS (`--systemd`/`--no-systemd` still work) |
 | `--from-source` | install from the git repo instead of PyPI |
 | `--yes` | accept every prompt (good for scripts/CI) |
 | `--uninstall` `[--purge]` | remove the gateway (and, with `--purge`, its data) |
@@ -61,7 +61,8 @@ curl -fsSL https://raw.githubusercontent.com/DMGiulioRomano/TTS-Daemon/main/scri
 
 The same flags are available as environment variables for the piped case
 (`TTS_DAEMON_INSTALL_PIPER`, `TTS_DAEMON_INSTALL_VOICE`, `TTS_DAEMON_VOICE`,
-`TTS_DAEMON_SETUP_SYSTEMD`, `TTS_DAEMON_ASSUME_YES`).
+`TTS_DAEMON_SETUP_SERVICE` — the older `TTS_DAEMON_SETUP_SYSTEMD` is still
+read — and `TTS_DAEMON_ASSUME_YES`).
 
 The PyPI distribution is named `tts-daemon` (the `tts-daemon` name was
 already taken by an unrelated project); the command it installs is still
@@ -225,6 +226,12 @@ comes with an explanation in the server log.
 
 ## Running as a service (optional)
 
+The install script sets either of these up for you — `install.sh --service`
+(or answering yes to *"Start the gateway automatically when you log in?"*)
+writes the unit or the agent, loads it, and `--uninstall` removes it again.
+Both are **user** services: no `sudo`, nothing outside your home directory.
+The rest of this section is the by-hand equivalent.
+
 ### systemd (Linux)
 
 `~/.config/systemd/user/tts-daemon.service`:
@@ -250,24 +257,51 @@ systemctl --user enable --now tts-daemon
 
 ### launchd (macOS)
 
-`~/Library/LaunchAgents/dev.tts-daemon.plist`:
+`~/Library/LaunchAgents/io.github.dmgiulioromano.tts-daemon.plist`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
   "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>dev.tts-daemon</string>
+  <key>Label</key><string>io.github.dmgiulioromano.tts-daemon</string>
   <key>ProgramArguments</key>
   <array><string>/usr/local/bin/tts-daemon</string><string>serve</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key>
+    <string>~/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
+  <key>StandardOutPath</key><string>~/Library/Logs/tts-daemon.log</string>
+  <key>StandardErrorPath</key><string>~/Library/Logs/tts-daemon.log</string>
+  <key>ProcessType</key><string>Interactive</string>
 </dict></plist>
 ```
 
+Use the absolute path to *your* `tts-daemon` (`which tts-daemon`; pipx, a venv
+and `pip --user` each put it somewhere different) and expand `~` — launchd does
+not. The explicit `PATH` matters: an agent inherits a minimal one that contains
+neither `~/.local/bin` nor Homebrew, so without it the daemon starts but cannot
+find `piper`.
+
 ```sh
-launchctl load ~/Library/LaunchAgents/dev.tts-daemon.plist
+launchctl bootstrap gui/$(id -u) \
+  ~/Library/LaunchAgents/io.github.dmgiulioromano.tts-daemon.plist
+launchctl print gui/$(id -u)/io.github.dmgiulioromano.tts-daemon   # status
+tail -f ~/Library/Logs/tts-daemon.log                              # logs
 ```
+
+`bootstrap`/`bootout` are the current spelling; `launchctl load` is deprecated.
+To stop and remove it:
+
+```sh
+launchctl bootout gui/$(id -u)/io.github.dmgiulioromano.tts-daemon
+rm ~/Library/LaunchAgents/io.github.dmgiulioromano.tts-daemon.plist
+```
+
+Reloading after an edit is the same two steps in order: `bootout`, then
+`bootstrap` (bootstrapping a label that is already loaded is an error, not a
+reload).
 
 ## Security note
 
@@ -290,7 +324,8 @@ Restrict `server.cors_origins` too when you expose the gateway.
 ## Uninstall
 
 If you used the install script, let it clean up (it also removes the systemd
-user service and leaves your data untouched unless you add `--purge`):
+unit or launchd agent, and leaves your data untouched unless you add `--purge`,
+which additionally deletes `~/Library/Logs/tts-daemon.log` on macOS):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/DMGiulioRomano/TTS-Daemon/main/scripts/install.sh | sh -s -- --uninstall
