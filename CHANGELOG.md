@@ -8,6 +8,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`tts-daemon read` — a hotkey that speaks whatever you are looking at**
+  (#39). The founding use case, and the one thing the gateway could not do: it
+  had a queue, six engines and a stable API, but nothing anywhere in `src/`
+  could pick up text from the desktop. `read` captures the X11/Wayland **primary
+  selection** (what is highlighted right now — nothing to copy, no clipboard
+  clobbered), the clipboard, or piped stdin, and speaks it through a running
+  gateway with the same `--provider` / `--voice` / `--speed` / `--interrupt` /
+  `--url` / `--token` flags as `speak`. `--source auto` (the default) tries
+  stdin, then the selection, then the clipboard, and never triggers anything
+  interactive. `--max-chars` (default 4000, `0` disables) truncates at a word
+  boundary; hard-wrapped lines are joined so the synthesizer stops pausing at
+  the end of every visual line; `--print` shows what would be spoken without
+  contacting the gateway. Missing helpers produce the install line for *this*
+  platform (`wl-clipboard` on Wayland, `xclip`/`xsel` on X11), and macOS —
+  which has no primary selection — gets the workaround in the error message
+  ("bind your hotkey to send Cmd+C first, then read `--source clipboard`").
+  A new stdlib-only `tts_daemon.capture` module, no new runtime dependency, and
+  hotkey recipes for Hammerspoon, GNOME, sway/i3 and KDE in
+  `docs/reading-the-screen.md`.
 - **`install.sh` sets up a macOS launchd user agent**, matching the Linux
   systemd path so the daemon starts with your session on both platforms (#36).
   Writes `~/Library/LaunchAgents/io.github.dmgiulioromano.tts-daemon.plist`

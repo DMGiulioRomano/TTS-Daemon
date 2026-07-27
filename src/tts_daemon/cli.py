@@ -14,6 +14,8 @@ import os
 import sys
 from pathlib import Path
 
+from tts_daemon import capture
+from tts_daemon.capture import CaptureError
 from tts_daemon.client import GatewayClient, GatewayClientError
 from tts_daemon.core.errors import ConfigError
 from tts_daemon.defaults import DEFAULT_BASE_URL
@@ -30,7 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.handler(args)
-    except (GatewayClientError, ConfigError, VoiceCatalogError) as exc:
+    except (GatewayClientError, ConfigError, VoiceCatalogError, CaptureError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
@@ -62,6 +64,42 @@ def build_parser() -> argparse.ArgumentParser:
     speak.add_argument("--wait", action="store_true", help="block until playback finishes")
     _add_url(speak)
     speak.set_defaults(handler=cmd_speak)
+
+    read = subparsers.add_parser(
+        "read",
+        help="speak what you have selected on screen (bind it to a hotkey)",
+        description="Capture text from the desktop and speak it through a running gateway. "
+        "Bind it to a hotkey to have whatever you are looking at read out loud.",
+    )
+    read.add_argument(
+        "--source",
+        choices=capture.SOURCES,
+        default="auto",
+        help="where to take the text from (default: auto — piped stdin, then the "
+        "primary selection, then the clipboard; never anything interactive)",
+    )
+    read.add_argument("--provider", help="provider name (default: server's default)")
+    read.add_argument("--voice", help="voice id")
+    read.add_argument("--speed", type=float, help="rate multiplier, 1.0 = normal")
+    read.add_argument(
+        "--interrupt", action="store_true", help="cancel current speech first (recommended)"
+    )
+    read.add_argument(
+        "--max-chars",
+        type=int,
+        default=capture.DEFAULT_MAX_CHARS,
+        metavar="N",
+        help=f"truncate at a word boundary after N characters "
+        f"(default: {capture.DEFAULT_MAX_CHARS}; 0 disables)",
+    )
+    read.add_argument(
+        "--print",
+        action="store_true",
+        dest="print_only",
+        help="print what would be spoken and exit, without contacting the gateway",
+    )
+    _add_url(read)
+    read.set_defaults(handler=cmd_read)
 
     synthesize = subparsers.add_parser(
         "synthesize", help="synthesize audio to a file instead of playing it"
@@ -203,6 +241,44 @@ def cmd_speak(args: argparse.Namespace) -> int:
     utterance = result["utterance"]
     state = utterance["state"]
     line = f"[{utterance['id']}] {state} via {utterance['provider']}"
+    if utterance.get("error"):
+        print(f"{line}: {utterance['error']}", file=sys.stderr)
+        return 1
+    print(line)
+    return 0
+
+
+def cmd_read(args: argparse.Namespace) -> int:
+    """Capture text from the desktop and speak it (the hotkey command)."""
+    text = capture.capture(args.source)
+    spoken, truncated = capture.prepare(text, max_chars=args.max_chars)
+
+    if not spoken.strip():
+        # Nothing selected, an empty clipboard, or a cancelled region: all
+        # ordinary outcomes for a key you may press by accident, so say what
+        # happened on stderr and exit successfully rather than beeping an
+        # error at someone who just pressed a key.
+        print(f"nothing to read (source: {args.source})", file=sys.stderr)
+        return 0
+    if truncated:
+        print(
+            f"note: truncated to {args.max_chars} characters (--max-chars 0 disables)",
+            file=sys.stderr,
+        )
+    if args.print_only:
+        print(spoken)
+        return 0
+
+    client = GatewayClient(args.url, token=args.token)
+    result = client.speak(
+        spoken,
+        provider=args.provider,
+        voice=args.voice,
+        speed=args.speed,
+        interrupt=args.interrupt,
+    )
+    utterance = result["utterance"]
+    line = f"[{utterance['id']}] {utterance['state']} via {utterance['provider']}"
     if utterance.get("error"):
         print(f"{line}: {utterance['error']}", file=sys.stderr)
         return 1

@@ -22,6 +22,8 @@ class TestParser:
         for argv in (
             ["serve", "--host", "0.0.0.0", "--port", "6000"],
             ["speak", "hello", "world", "--interrupt", "--wait", "--speed", "1.5"],
+            ["read", "--source", "selection", "--interrupt", "--max-chars", "500"],
+            ["read", "--print"],
             ["synthesize", "hi", "-o", "out.wav", "--provider", "tone"],
             ["stop", "--token", "abc"],
             ["status", "--json"],
