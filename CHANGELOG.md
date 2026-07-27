@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **README no longer undersells what ships.** It presented Kokoro as a future
+  engine ("new engines (Kokoro, XTTS, cloud APIs...) drop in") when six
+  providers are already shipping, claimed **four** runtime dependencies when
+  `websockets` made it five in 0.2.1, and its API table omitted both
+  `POST /v1/audio/speech` and `GET /v1/events`. Adds an engine table (where
+  each runs, its setup, its trade-off), a `curl -N /v1/events` example
+  transcribed from a real run, and mentions of the synthesis cache, sentence
+  pipelining, and bearer-token auth. The `/health` example in `docs/api.md`
+  showed version `0.1.0`.
+
 ## [0.2.1] - 2026-07-23
 
 ### Added
