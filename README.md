@@ -30,11 +30,12 @@
 
 Send text from anywhere — a browser, Claude Code, a shell script, an editor —
 and hear it spoken on your machine. TTS engines are pluggable providers behind
-one stable API: [Piper](https://github.com/OHF-Voice/piper1-gpl) ships first,
-and new engines (Kokoro, XTTS, cloud APIs...) drop in without touching the
-server. No TTS engine installed yet? It still speaks: a built-in
-dependency-free `tone` provider beeps the text, so you can verify the whole
-pipeline before setting up Piper.
+one stable API: **six ship today**, from fully local
+([Piper](https://github.com/OHF-Voice/piper1-gpl), Kokoro) to free cloud
+(edge-tts) to premium cloud (OpenAI, ElevenLabs), and switching between them is
+one config line or one field in a request. No TTS engine installed yet? It
+still speaks: a built-in dependency-free `tone` provider beeps the text, so you
+can verify the whole pipeline before setting anything up.
 
 ## Install
 
@@ -132,26 +133,51 @@ binary and a voice model are found, and falls back to `tone` otherwise.
 downloads, macOS/Linux audio notes, running as a service):
 [docs/installation.md](docs/installation.md).
 
+### The engines
+
+Every engine is the same to your code — same queue, same interrupt, same
+endpoints. Pick per request (`"provider": "edge"`) or set a default in the
+config.
+
+| Provider     | Where it runs      | Setup                                        | Notes                                              |
+| ------------ | ------------------ | -------------------------------------------- | -------------------------------------------------- |
+| `piper`      | local, offline     | `pip install piper-tts` + `tts-daemon download <voice>` | Fast, good quality, the default choice   |
+| `kokoro`     | local, offline     | `pip install 'tts-daemon[kokoro]'` + `tts-daemon download kokoro` | ~82M-param neural, better prosody |
+| `tone`       | local, offline     | none — built in                              | Beeps the text; proves the pipeline with zero setup |
+| `edge`       | cloud (Microsoft)  | `pip install 'tts-daemon[edge]'`             | Hundreds of neural voices, **no API key**; unofficial endpoint |
+| `openai`     | cloud (paid)       | `$OPENAI_API_KEY`                            | `gpt-4o-mini-tts`, `tts-1`, `tts-1-hd`             |
+| `elevenlabs` | cloud (paid)       | `$ELEVENLABS_API_KEY`                        | Voices fetched live from your account              |
+
+Cloud providers send your text to a third party and are never selected
+automatically — you opt in explicitly. Writing your own engine means
+implementing three methods; see [docs/providers.md](docs/providers.md).
+
 ## Why
 
 - **One API, many engines.** Clients never care which engine is speaking.
   Switch from Piper to anything else by editing one config line.
 - **A real speech queue.** Utterances play in order; `interrupt: true`
   cancels everything and speaks now. `POST /v1/stop` silences the room.
-- **Anything can talk.** REST + WebSocket + CLI + a browser userscript + a
-  Claude Code hook, all included and all tiny.
+- **Anything can talk.** REST + WebSocket + SSE + CLI + a browser userscript +
+  a Claude Code hook, all included and all tiny.
 - **OpenAI-compatible.** Point any OpenAI TTS client at it (`base_url`) and get
   free, private, local voices from `POST /v1/audio/speech`.
-- **Local-first.** Binds to `127.0.0.1` by default; with Piper, audio never
-  leaves your machine.
-- **Small.** Four runtime dependencies: FastAPI, uvicorn, pydantic, PyYAML.
+- **Fast where it counts.** Repeated phrases (build notifications, hook
+  messages) replay from an on-disk cache instead of re-synthesizing, and long
+  texts start speaking at the first sentence while the rest synthesizes behind
+  it.
+- **Local-first.** Binds to `127.0.0.1` by default; with Piper or Kokoro, audio
+  never leaves your machine. Going beyond loopback? Turn on bearer-token auth
+  with one config key.
+- **Small.** Five runtime dependencies: FastAPI, uvicorn, pydantic, PyYAML,
+  websockets.
 
 ### How it compares
 
 |                              | tts-daemon | raw `piper` CLI | `speech-dispatcher` / `say` | cloud TTS APIs |
 | ---------------------------- | :---------: | :-------------: | :-------------------------: | :------------: |
 | Speech queue + interrupt     | ✅          | ❌              | partial¹                    | ❌ (DIY)       |
-| Swappable engines            | ✅          | ❌ (Piper only) | ✅ (its own modules)        | ❌ (one vendor) |
+| Swappable engines            | ✅ 6 built in | ❌ (Piper only) | ✅ (its own modules)      | ❌ (one vendor) |
 | HTTP + WebSocket API         | ✅          | ❌              | ❌ (DBus/local socket)      | ✅             |
 | Browser / editor integrations| ✅ included | ❌              | ❌                          | DIY            |
 | Works offline                | ✅          | ✅              | ✅                          | ❌             |
@@ -168,11 +194,13 @@ other machines' tools.
 | `POST /v1/speak`       | Queue text; options: `provider`, `voice`, `speed`, `interrupt`, `wait` |
 | `POST /v1/stop`        | Stop the current utterance and clear the queue            |
 | `POST /v1/synthesize`  | Return audio bytes instead of playing them                |
+| `POST /v1/audio/speech` | OpenAI-compatible synthesis — point any OpenAI client here |
 | `GET /v1/status`       | Current utterance, queue, recent history                  |
 | `GET /v1/voices`       | Voices across providers (`?provider=` to filter)          |
 | `GET /v1/providers`    | Registered providers + availability + which is default    |
 | `GET /v1/utterances/{id}` | State of one utterance                                 |
 | `WS /v1/ws`            | Commands + live utterance lifecycle events                |
+| `GET /v1/events`       | The same events as SSE — `curl -N`-able, no WS client     |
 | `GET /health`          | Liveness + version                                        |
 
 Interactive docs are served at [`/docs`](http://127.0.0.1:5111/docs); the
@@ -182,6 +210,13 @@ full reference with the WebSocket protocol is in [docs/api.md](docs/api.md).
 # speed up, pick a voice, cut off whatever is playing:
 curl -X POST localhost:5111/v1/speak -H 'content-type: application/json' \
   -d '{"text": "Faster now", "voice": "en_US-lessac-medium", "speed": 1.4, "interrupt": true}'
+```
+
+```console
+$ curl -N localhost:5111/v1/events        # watch it work, no client library
+: connected
+event: utterance.speaking
+data: {"type":"utterance.speaking","data":{"id":"315bd4f23a74","state":"speaking",...},"timestamp":1785167353.05}
 ```
 
 ## Included integrations
@@ -227,12 +262,12 @@ flowchart LR
     subgraph clients [Clients]
         A[browser / CLI / hooks / apps]
     end
-    A -->|REST + WebSocket| B[FastAPI layer]
+    A -->|REST + WebSocket + SSE| B[FastAPI layer]
     B --> C[SpeechService]
     C --> D[PlaybackQueue<br/>worker thread]
     C --> R[ProviderRegistry]
-    R --> P1[Piper]
-    R --> P2[Tone]
+    R --> P1[Piper · Kokoro · Tone<br/>local]
+    R --> P2[edge · OpenAI · ElevenLabs<br/>cloud]
     R -. entry points .-> P3[your provider]
     D --> E[AudioPlayer<br/>paplay / ffplay / afplay / ...]
 ```
