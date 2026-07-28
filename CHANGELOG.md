@@ -144,6 +144,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A connected listener made the daemon unstoppable.** `GET /v1/events` streams
+  forever by design, and uvicorn's graceful shutdown waits for every open
+  response *before* it runs the application's lifespan shutdown — so with one
+  `tts-daemon listen` attached, `SIGTERM` left the process in
+  `Waiting for connections to close.` indefinitely. Measured on macOS: the
+  server exited in 1 s with no listener and never with one, while
+  `launchctl kickstart -k` took 5.5 s instead of 0.7 s because launchd
+  eventually resorted to `SIGKILL`; `systemctl restart` would have waited out
+  `TimeoutStopSec` (90 s by default). Worse, the dying process kept the SSE
+  connections open after losing its listening socket, so a replacement server
+  took the port while the listeners stayed attached to the old one — silent,
+  and never noticing they should reconnect. The gateway now publishes a
+  `gateway.closing` event when the signal arrives, and the SSE generator ends
+  on it (checked before the `?types=` filter, so a filtered stream is released
+  too). Shutdown with a listener attached now takes 0.29 s and the listener
+  announces the disconnection and reconnects.
 - **The logo still said `tts-gateway`.** The wordmark in `assets/logo.svg` and
   `assets/logo-dark.svg` — the first thing anyone sees at the top of the README
   — was missed by the rename in #26, as was the heading on the audio samples

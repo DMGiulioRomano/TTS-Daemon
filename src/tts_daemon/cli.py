@@ -215,6 +215,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     # the client subcommands, which keeps them snappy.
     import uvicorn
 
+    from tts_daemon.api import http
     from tts_daemon.api.app import create_app
     from tts_daemon.config import load_config
 
@@ -229,12 +230,30 @@ def cmd_serve(args: argparse.Namespace) -> int:
     level = config.logging.level.upper()
     logging.basicConfig(level=level, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
     app = create_app(config)
-    uvicorn.run(
-        app,
-        host=config.server.host,
-        port=config.server.port,
-        log_level=level.lower(),
-    )
+
+    class _Server(uvicorn.Server):
+        """Uvicorn, plus "tell the event streams we are going down".
+
+        The hook has to be here, at signal time, and not in the app's lifespan:
+        uvicorn waits for every open response to finish *before* it runs the
+        lifespan shutdown, and `GET /v1/events` is an open response that never
+        ends on its own. Without this, one connected `tts-daemon listen` keeps
+        the daemon alive forever and every restart hangs until something kills
+        it.
+        """
+
+        def handle_exit(self, sig: int, frame: object) -> None:
+            app.state.service.events.publish(http.SHUTDOWN_EVENT)
+            super().handle_exit(sig, frame)  # type: ignore[arg-type]
+
+    _Server(
+        uvicorn.Config(
+            app,
+            host=config.server.host,
+            port=config.server.port,
+            log_level=level.lower(),
+        )
+    ).run()
     return 0
 
 
