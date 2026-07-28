@@ -52,9 +52,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   re-read the page's claims at every release, since nothing regenerates them.
 - **Streaming synthesis at the provider level** (#37), the real floor under
   sentence pipelining's time-to-first-sound. Pipelining got a *paragraph*
-  speaking in about one sentence of synthesis, but a single long sentence — or
-  any text below `speech.chunking.min_chars` — still waited for all of itself,
-  because a provider returned a complete clip. Engines that can emit audio
+  speaking in about one sentence of synthesis, but it pays Piper's process
+  start and model load once per chunk, and any text below
+  `speech.chunking.min_chars` still waited for all of itself because a provider
+  returned a complete clip. Measured after the fact on an Apple Silicon Mac
+  (727 characters over 8 sentences, warm daemon, median of three): 1.79 s to
+  first sound with neither, 1.13 s with chunking, **0.96 s** with streaming. It
+  buys nothing on a *single* long sentence (1.10 s → 1.08 s) — Piper's CLI
+  emits one sentence at a time, so there is nothing to stream until that
+  sentence is done. Engines that can emit audio
   while generating now declare it by implementing the **optional**
   `StreamingTTSProvider.synthesize_stream`; the three-method `TTSProvider`
   contract is unchanged and providers without it are unaffected. `piper` gets

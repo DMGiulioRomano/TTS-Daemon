@@ -107,9 +107,24 @@ always returns one clip.
 
 The floor under chunking. Some engines can emit audio *while* they generate it
 (Piper writes raw PCM to stdout); with streaming on, the gateway pipes those
-chunks straight into the player, so even a **single long sentence** — or any
-text below `chunking.min_chars` — starts playing early instead of waiting for
-its whole synthesis.
+chunks straight into the player instead of waiting for a finished clip, and
+runs one synthesis process per utterance instead of one per chunk.
+
+How much that buys depends on how finely the engine emits, and Piper's
+granularity is the **sentence**. Time to the first audio sample, measured on an
+Apple Silicon Mac with `it_IT-paola-medium`, warm daemon, median of three:
+
+| Configuration                     | 727 chars, 8 sentences | one 200-char sentence |
+| --------------------------------- | ---------------------- | --------------------- |
+| streaming off, chunking off       | 1.79 s                 | 1.12 s                |
+| streaming off, chunking on        | 1.13 s                 | 1.10 s                |
+| streaming on                      | **0.96 s**             | 1.08 s                |
+
+So streaming beats chunking on ordinary prose — mostly by not paying Piper's
+~0.7 s of process start and model load once per chunk — and does **nothing** for
+a single long sentence, because Piper does not emit until that sentence is
+finished. Text below `chunking.min_chars` benefits only if it contains more
+than one sentence.
 
 | Key       | Default | Meaning                                                                |
 | --------- | ------- | ---------------------------------------------------------------------- |

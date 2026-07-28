@@ -86,8 +86,10 @@ class PiperProvider(TTSProvider, StreamingTTSProvider):
     """Synthesize speech by invoking the ``piper`` executable.
 
     Implements the optional streaming capability: piper can write raw PCM to
-    stdout while it generates, so ``speech.streaming.enabled`` makes even a
-    single long sentence start playing early.
+    stdout while it generates, so ``speech.streaming.enabled`` starts playback
+    once the first sentence is ready instead of after the whole text. Piper's
+    granularity is the sentence, not the word, so a single long sentence gains
+    nothing from it.
     """
 
     name = "piper"
@@ -175,8 +177,10 @@ class PiperProvider(TTSProvider, StreamingTTSProvider):
         """Stream raw PCM out of piper and wrap it as a live WAV.
 
         Piper can write samples to stdout as it generates them, so playback
-        starts about one sentence-fragment in rather than after the whole
-        text. The raw PCM gets a WAV header whose length fields are
+        starts one sentence in rather than after the whole text — one
+        *sentence*, not one fragment: piper emits per sentence, so a text with
+        no sentence breaks still arrives in a single burst. The raw PCM gets a
+        WAV header whose length fields are
         placeholders (see ``_audio.streaming_wav_header``), which is what lets
         an ordinary WAV player consume it from a pipe.
         """

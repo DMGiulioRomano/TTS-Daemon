@@ -68,7 +68,10 @@ class StreamingConfig(_StrictModel):
 
     Sentence pipelining lowers time-to-first-sound to about one sentence of
     synthesis; this lowers the floor under it for engines that can emit audio
-    while generating, so even a single long sentence starts playing early.
+    while generating, and spares the model reload that chunking pays once per
+    chunk. The gain tracks how finely the engine emits, which is not always as
+    fine as it sounds: piper's CLI writes one *sentence* at a time, so a
+    multi-sentence text starts sooner while a single long sentence does not.
     Off by default until it has real-world mileage; providers that do not
     implement the capability are unaffected either way.
     """
