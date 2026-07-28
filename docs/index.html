@@ -420,12 +420,17 @@
   // Copy buttons. navigator.clipboard needs a secure context, so keep a
   // fallback rather than leaving the button silently dead over plain HTTP.
   document.querySelectorAll(".copy").forEach(function (button) {
+    // Captured once, at wiring time: reading it inside the handler would pick
+    // up "Copied" on a second click within the timeout, and the label would
+    // then never come back.
+    var label = button.textContent;
+    var restore = null;
     button.addEventListener("click", function () {
       var text = document.getElementById(button.dataset.copy).textContent;
       var done = function () {
-        var previous = button.textContent;
         button.textContent = "Copied";
-        setTimeout(function () { button.textContent = previous; }, 1400);
+        clearTimeout(restore);
+        restore = setTimeout(function () { button.textContent = label; }, 1400);
       };
       if (navigator.clipboard && window.isSecureContext) {
         navigator.clipboard.writeText(text).then(done, fallback);
