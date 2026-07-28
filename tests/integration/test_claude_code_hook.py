@@ -123,6 +123,12 @@ class TestNeverFail:
         assert code == 0
         assert sent == ["just some words"]
 
+    def test_plain_text_stdin_is_prepared_like_a_payload(self, hook, monkeypatch) -> None:
+        """The testing path must do what the hook does, markdown included."""
+        code, sent = self.run_main(hook, monkeypatch, "All **533** tests `pass`.")
+        assert code == 0
+        assert sent == ["All 533 tests pass."]
+
     def test_unknown_event_is_silent_success(self, hook, monkeypatch) -> None:
         code, sent = self.run_main(
             hook, monkeypatch, json.dumps({"hook_event_name": "SomethingNew"})

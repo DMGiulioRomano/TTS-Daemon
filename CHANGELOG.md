@@ -184,6 +184,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on it (checked before the `?types=` filter, so a filtered stream is released
   too). Shutdown with a listener attached now takes 0.29 s and the listener
   announces the disconnection and reconnects.
+- **The Claude Code hook skipped markdown cleanup on piped text.** The plain-text
+  stdin branch — the documented way to try the hook without Claude Code — called
+  `speak(text)` while both hook paths call `speak(prepare(text))`, so piping text
+  in spoke the asterisks aloud and ignored `TTS_DAEMON_SPEAK_MAX_CHARS`. Found by
+  re-recording `assets/hook.gif`, which demonstrates exactly that command and
+  showed `**gateway**` reaching the daemon intact.
 - **Landing page: a double-click left a Copy button stuck on "Copied".** The
   handler read the label to restore *at click time*, so a second click inside
   the 1.4 s window captured "Copied" as the text to go back to. The label is

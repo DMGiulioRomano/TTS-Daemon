@@ -40,9 +40,12 @@ def main() -> int:
     except json.JSONDecodeError:
         # Not a hook payload; treat stdin as plain text (nice for testing:
         #   echo "hello" | python3 claude_code_speak.py
+        # It goes through prepare() like every other path: this branch exists to
+        # try out what the hook does, so it has to do the same thing — strip the
+        # markdown and honour the length limit, not just the first of those.
         text = raw.strip()
         if text:
-            speak(text)
+            speak(prepare(text))
         return 0
 
     event = payload.get("hook_event_name", "")
