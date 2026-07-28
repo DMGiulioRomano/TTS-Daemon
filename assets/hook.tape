@@ -33,7 +33,7 @@ Type "# Stop hook -> Claude's final reply is spoken when it finishes."
 Enter
 Type "# Pipe text in to try it without Claude Code:"
 Enter
-Type `echo "All 188 tests pass. The **gateway** is ready." | claude_code_speak.py`
+Type `echo "All 533 tests pass. The **gateway** is ready." | claude_code_speak.py`
 Enter
 Sleep 1.5s
 
