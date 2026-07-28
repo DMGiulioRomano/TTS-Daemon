@@ -36,6 +36,13 @@ router = APIRouter()
 #: proxies that close silent connections.
 _SSE_HEARTBEAT_SECONDS = 15.0
 
+#: Published on the event bus when the application shuts down, so open SSE
+#: streams end instead of holding the shutdown open. It rides the bus rather
+#: than a side channel because the bus is already the registry of live
+#: subscribers, and delivering it wakes a stream waiting on its queue at once
+#: instead of one heartbeat later.
+SHUTDOWN_EVENT = "gateway.closing"
+
 _ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     404: {"model": ErrorResponse, "description": "Unknown provider"},
     422: {"model": ErrorResponse, "description": "Invalid request"},
@@ -208,6 +215,11 @@ async def sse_event_stream(
     connections survive proxies. ``on_close`` runs when the consumer goes away
     (client disconnect cancels the generator) — used to unsubscribe from the
     event bus.
+
+    The stream also ends on :data:`SHUTDOWN_EVENT`, which the app publishes
+    when it is going down: an endless response is one uvicorn's graceful
+    shutdown waits for forever, so without that exit a single connected
+    ``tts-daemon listen`` keeps the server (and every restart) hanging.
     """
     try:
         # An initial comment flushes headers and opens the stream promptly.
@@ -220,6 +232,10 @@ async def sse_event_stream(
             except asyncio.TimeoutError:
                 yield ": ping\n\n"  # heartbeat comment; ignored by clients
                 continue
+            # Checked before the ?types= filter: a client that asked for one
+            # event type still has to be let go when the server goes down.
+            if event.type == SHUTDOWN_EVENT:
+                return
             if wanted is None or event.type in wanted:
                 yield _format_sse(event)
     finally:

@@ -52,9 +52,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   re-read the page's claims at every release, since nothing regenerates them.
 - **Streaming synthesis at the provider level** (#37), the real floor under
   sentence pipelining's time-to-first-sound. Pipelining got a *paragraph*
-  speaking in about one sentence of synthesis, but a single long sentence — or
-  any text below `speech.chunking.min_chars` — still waited for all of itself,
-  because a provider returned a complete clip. Engines that can emit audio
+  speaking in about one sentence of synthesis, but it pays Piper's process
+  start and model load once per chunk, and any text below
+  `speech.chunking.min_chars` still waited for all of itself because a provider
+  returned a complete clip. Measured after the fact on an Apple Silicon Mac
+  (727 characters over 8 sentences, warm daemon, median of three): 1.79 s to
+  first sound with neither, 1.13 s with chunking, **0.96 s** with streaming. It
+  buys nothing on a *single* long sentence (1.10 s → 1.08 s) — Piper's CLI
+  emits one sentence at a time, so there is nothing to stream until that
+  sentence is done. Engines that can emit audio
   while generating now declare it by implementing the **optional**
   `StreamingTTSProvider.synthesize_stream`; the three-method `TTSProvider`
   contract is unchanged and providers without it are unaffected. `piper` gets
@@ -142,8 +148,47 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   format as `TTSProvider.output_format`, so the check costs no synthesis;
   `docs/api.md` states plainly which combinations work.
 
+### Changed
+
+- **The macOS hotkey recipe now uses a Quick Action instead of Hammerspoon.**
+  Collaudo on a real Mac turned up a better route than simulating `Cmd+C`:
+  macOS Services hand the *selected text* to a script on stdin, which is what
+  `read --source stdin` already accepts. Nothing to install, no Accessibility
+  permission, no guessed delay, and the clipboard is never clobbered.
+  `docs/reading-the-screen.md` documents it step by step (including the
+  `pbs -flush` needed when a new shortcut appears dead, and a second Quick
+  Action bound to `tts-daemon stop`); the Hammerspoon binding stays as the
+  alternative for applications that do not implement Services.
+- **Hotkey recipes now spell out `--ocr-lang`.** A hotkey daemon does not
+  necessarily inherit your locale, and on macOS `LANG` is `en_US.UTF-8` on
+  plenty of machines whose owner does not read English — Terminal derives it
+  from the *region*, not the system language. Since `read` is a client command
+  and does not load the config file, the binding is the only place that
+  setting can live.
+
 ### Fixed
 
+- **A connected listener made the daemon unstoppable.** `GET /v1/events` streams
+  forever by design, and uvicorn's graceful shutdown waits for every open
+  response *before* it runs the application's lifespan shutdown — so with one
+  `tts-daemon listen` attached, `SIGTERM` left the process in
+  `Waiting for connections to close.` indefinitely. Measured on macOS: the
+  server exited in 1 s with no listener and never with one, while
+  `launchctl kickstart -k` took 5.5 s instead of 0.7 s because launchd
+  eventually resorted to `SIGKILL`; `systemctl restart` would have waited out
+  `TimeoutStopSec` (90 s by default). Worse, the dying process kept the SSE
+  connections open after losing its listening socket, so a replacement server
+  took the port while the listeners stayed attached to the old one — silent,
+  and never noticing they should reconnect. The gateway now publishes a
+  `gateway.closing` event when the signal arrives, and the SSE generator ends
+  on it (checked before the `?types=` filter, so a filtered stream is released
+  too). Shutdown with a listener attached now takes 0.29 s and the listener
+  announces the disconnection and reconnects.
+- **Landing page: a double-click left a Copy button stuck on "Copied".** The
+  handler read the label to restore *at click time*, so a second click inside
+  the 1.4 s window captured "Copied" as the text to go back to. The label is
+  now captured once when the button is wired, and a pending restore is
+  cancelled rather than stacked.
 - **The logo still said `tts-gateway`.** The wordmark in `assets/logo.svg` and
   `assets/logo-dark.svg` — the first thing anyone sees at the top of the README
   — was missed by the rename in #26, as was the heading on the audio samples

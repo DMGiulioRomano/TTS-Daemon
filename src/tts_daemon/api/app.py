@@ -71,6 +71,11 @@ def create_app(config: GatewayConfig | None = None) -> FastAPI:
         try:
             yield
         finally:
+            # Let the SSE streams go first. Their generators never end on their
+            # own, and uvicorn's graceful shutdown waits for every open
+            # response, so one connected `tts-daemon listen` would otherwise
+            # keep the process alive indefinitely and hang every restart.
+            events.publish(http.SHUTDOWN_EVENT)
             service.close()
 
     app = FastAPI(

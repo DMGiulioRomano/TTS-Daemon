@@ -14,12 +14,18 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 from tests.conftest import make_config
 from tts_daemon.api.app import create_app
 from tts_daemon.api.event_bridge import offer, subscribe_event_queue
-from tts_daemon.api.http import _format_sse, _parse_type_filter, sse_event_stream
+from tts_daemon.api.http import (
+    SHUTDOWN_EVENT,
+    _format_sse,
+    _parse_type_filter,
+    sse_event_stream,
+)
 from tts_daemon.core.events import Event, EventBus
 
 
@@ -82,6 +88,45 @@ class TestSseStream:
             await stream.aclose()
 
         _run(scenario())
+
+    def test_shutdown_event_ends_the_stream(self) -> None:
+        """Without this exit uvicorn's graceful shutdown never completes."""
+
+        async def scenario() -> None:
+            queue: asyncio.Queue[Event] = asyncio.Queue()
+            closed: list[bool] = []
+            stream = sse_event_stream(
+                queue, None, on_close=lambda: closed.append(True), heartbeat=5.0
+            )
+            assert await anext(stream) == ": connected\n\n"
+
+            queue.put_nowait(Event(SHUTDOWN_EVENT))
+            with pytest.raises(StopAsyncIteration):
+                await anext(stream)
+            assert closed == [True]  # the generator ran its cleanup
+
+        _run(scenario())
+
+    def test_shutdown_event_ends_a_filtered_stream_too(self) -> None:
+        """A client that asked for one type still has to be let go."""
+
+        async def scenario() -> None:
+            queue: asyncio.Queue[Event] = asyncio.Queue()
+            stream = sse_event_stream(queue, frozenset({"queue.cleared"}), heartbeat=5.0)
+            assert await anext(stream) == ": connected\n\n"
+
+            queue.put_nowait(Event(SHUTDOWN_EVENT))
+            with pytest.raises(StopAsyncIteration):
+                await anext(stream)
+
+        _run(scenario())
+
+    def test_app_publishes_shutdown_event_on_lifespan_exit(self) -> None:
+        app = create_app(make_config())
+        seen: list[str] = []
+        with TestClient(app) as client:
+            client.app.state.service.events.subscribe(lambda event: seen.append(event.type))
+        assert SHUTDOWN_EVENT in seen
 
     def test_on_close_runs_when_generator_closes(self) -> None:
         async def scenario() -> None:

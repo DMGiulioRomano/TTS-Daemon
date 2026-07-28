@@ -174,7 +174,10 @@ ignores it is unaffected. What changes when it is on:
   the length of a stream is not known in advance.
 - Streaming and sentence chunking are **never combined**: look-ahead chunking
   exists to overlap synthesis with playback, which is what streaming does
-  natively and at a finer grain. Streaming wins when both would apply.
+  natively — and without re-paying process start and model load once per
+  chunk, which is where most of the measured win comes from. Streaming wins
+  when both would apply. Its grain is the provider's, not ours: Piper emits a
+  sentence at a time, so a text with no sentence breaks gains nothing.
 - The cache still works: chunks are accumulated as they play and stored only
   if the stream runs to completion, so the second occurrence of a phrase is an
   instant cache hit and an interrupted one never leaves a truncated clip
