@@ -142,6 +142,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   format as `TTSProvider.output_format`, so the check costs no synthesis;
   `docs/api.md` states plainly which combinations work.
 
+### Changed
+
+- **The macOS hotkey recipe now uses a Quick Action instead of Hammerspoon.**
+  Collaudo on a real Mac turned up a better route than simulating `Cmd+C`:
+  macOS Services hand the *selected text* to a script on stdin, which is what
+  `read --source stdin` already accepts. Nothing to install, no Accessibility
+  permission, no guessed delay, and the clipboard is never clobbered.
+  `docs/reading-the-screen.md` documents it step by step (including the
+  `pbs -flush` needed when a new shortcut appears dead, and a second Quick
+  Action bound to `tts-daemon stop`); the Hammerspoon binding stays as the
+  alternative for applications that do not implement Services.
+- **Hotkey recipes now spell out `--ocr-lang`.** A hotkey daemon does not
+  necessarily inherit your locale, and on macOS `LANG` is `en_US.UTF-8` on
+  plenty of machines whose owner does not read English — Terminal derives it
+  from the *region*, not the system language. Since `read` is a client command
+  and does not load the config file, the binding is the only place that
+  setting can live.
+
 ### Fixed
 
 - **A connected listener made the daemon unstoppable.** `GET /v1/events` streams

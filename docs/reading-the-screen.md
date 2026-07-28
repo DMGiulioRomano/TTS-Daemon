@@ -49,12 +49,17 @@ a traceback.
 ### macOS has no primary selection
 
 That is a fact about the platform, not a gap here: `--source selection` on macOS
-fails and tells you the way round it. Bind your hotkey to **send `Cmd+C` first**
-and then read the clipboard:
+fails and tells you the way round it. The clipboard works:
 
 ```sh
 tts-daemon read --source clipboard --interrupt
 ```
+
+But you do not have to copy first. macOS delivers the selected text to a
+**Service** — a Quick Action — which hands it to a script on stdin without ever
+touching the clipboard. That is the closest thing macOS has to a primary
+selection, and it is what the [macOS hotkey recipe](#macos--a-quick-action-no-extra-software)
+below uses.
 
 ## Length, and how it sounds
 
@@ -90,9 +95,58 @@ Use the absolute path to the command in every recipe — hotkey daemons run with
 a minimal `PATH` that usually lacks `~/.local/bin`. `which tts-daemon` tells you
 what to paste.
 
-### macOS — Hammerspoon
+Spell out `--ocr-lang` in any binding that uses `--source region`, for the same
+reason: a hotkey daemon does not necessarily inherit your locale, and on macOS
+`LANG` is `en_US.UTF-8` on plenty of machines whose owner does not read English
+(Terminal derives it from the *region*, not the system language). The binding is
+the only place `read` takes that setting — it is a client command and does not
+load the config file.
 
-macOS needs the copy-then-read dance. Hammerspoon can do both in one binding
+### macOS — a Quick Action (no extra software)
+
+Nothing to install, no Accessibility permission, and **your clipboard is never
+touched**: a Quick Action that "receives text in any application" gets the
+selection itself and pipes it to `--source stdin`.
+
+1. Open **Automator** → *New Document* → **Quick Action**.
+2. At the top: *Workflow receives current* **text** *in* **any application**.
+   Leave *Output replaces selected text* **unchecked**.
+3. Search the action list for `shell`, drag in **Run Shell Script**, and set
+   *Shell* to `/bin/zsh` and *Pass input* to **to stdin**.
+4. Replace the script body with the command — an absolute path, because
+   Automator's shell does not have your `PATH`:
+
+   ```sh
+   /Users/you/.local/bin/tts-daemon read --source stdin --interrupt
+   ```
+
+5. Save it as `Speak selection`.
+6. System Settings → **Keyboard** → *Keyboard Shortcuts…* → **Services** →
+   **Text** → find `Speak selection`, click its shortcut column and press the
+   keys (make sure its checkbox is ticked).
+
+Add a second Quick Action to shut it up, identical except that *Workflow
+receives* is **no input** (so it works with nothing selected) and the command is
+`tts-daemon stop`. A third one running
+`tts-daemon read --source region --ocr-lang ita --interrupt` puts the OCR reader
+on a key as well — with the language spelled out, because a Quick Action is not
+a login shell and `--ocr-lang` is the only place to say it (see
+[`region`](#reading-a-picture-of-text-region)).
+
+If a new shortcut does nothing, the Services cache has not caught up: run
+`/System/Library/CoreServices/pbs -flush` (or log out and back in) and check
+that the entry appears in the application's **Services** menu. If it appears
+there and works from the menu but not from the keyboard, the app has claimed
+that combination for itself — pick another.
+
+Not every application implements Services. For those, or if you already run
+Hammerspoon, use the copy-then-read binding below.
+
+### macOS — Hammerspoon (alternative)
+
+Hammerspoon can simulate the copy and then read the clipboard, which works
+everywhere a keystroke does — at the cost of installing it, granting it
+Accessibility permission, clobbering your clipboard, and guessing a delay
 (`~/.hammerspoon/init.lua`):
 
 ```lua
@@ -136,7 +190,7 @@ installed; on X11, `xclip` or `xsel`.
 bindsym $mod+r exec /home/you/.local/bin/tts-daemon read --interrupt
 bindsym $mod+Shift+r exec /home/you/.local/bin/tts-daemon stop
 # drag a region and hear it (needs grim, slurp and tesseract):
-bindsym $mod+Shift+o exec /home/you/.local/bin/tts-daemon read --source region --interrupt
+bindsym $mod+Shift+o exec /home/you/.local/bin/tts-daemon read --source region --ocr-lang eng --interrupt
 ```
 
 ### KDE Plasma
@@ -174,6 +228,11 @@ each language needs its data installed (`apt install tesseract-ocr-ita`, or
 `brew install tesseract-lang`). Without the flag the command uses your locale's
 language *if* tesseract has it, and otherwise leaves tesseract on its default —
 guessing a language that is not installed would turn working OCR into an error.
+
+Pass it explicitly when the locale is not the language on screen. The guess
+reads `LC_ALL`/`LANG`, which is a good hint on Linux and a poor one on macOS,
+where Terminal sets `LANG` from your *region*: an Italian page OCR'd as English
+comes out `(é, a, pero, citta)` instead of `(è, à, però, città)`.
 
 ### The honest caveat
 
