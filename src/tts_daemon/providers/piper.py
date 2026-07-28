@@ -20,6 +20,10 @@ Settings (``providers.piper`` in the config file):
 ``speed_flag``
     CLI flag used to pass the length scale. The classic binary spells it
     ``--length_scale`` (default); the Python CLI accepts ``--length-scale``.
+``raw_flag``
+    CLI flag that makes piper write raw PCM to stdout, used by streaming
+    synthesis (default ``--output_raw``; the Python CLI spells it
+    ``--output-raw``).
 ``timeout_seconds``
     Maximum wall time for one synthesis (default 120).
 ``extra_args``
@@ -33,22 +37,42 @@ Per-request ``options`` understood by this provider:
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import shutil
 import subprocess
 import tempfile
+import threading
+from collections.abc import Iterator
 from json import JSONDecodeError
 from json import loads as json_loads
 from pathlib import Path
+from typing import IO
 
 from tts_daemon.core.errors import SynthesisError
-from tts_daemon.core.interfaces import TTSProvider
-from tts_daemon.core.models import AudioClip, AudioFormat, Availability, SynthesisRequest, Voice
+from tts_daemon.core.interfaces import StreamingTTSProvider, TTSProvider
+from tts_daemon.core.models import (
+    AudioClip,
+    AudioFormat,
+    AudioStream,
+    Availability,
+    SynthesisRequest,
+    Voice,
+)
+from tts_daemon.providers._audio import streaming_wav_header
 
 logger = logging.getLogger(__name__)
 
 _STDERR_TAIL_CHARS = 500  # how much of piper's stderr to include in errors
+
+#: Read size while streaming. Small enough that the first sound comes out
+#: promptly, large enough not to spin on syscalls.
+_STREAM_CHUNK_BYTES = 4096
+
+#: Sample rate assumed when a voice's .onnx.json does not say (piper's own
+#: default for the medium models).
+_DEFAULT_SAMPLE_RATE = 22050
 
 
 def default_models_dir() -> Path:
@@ -58,8 +82,13 @@ def default_models_dir() -> Path:
     return base / "tts-daemon" / "piper"
 
 
-class PiperProvider(TTSProvider):
-    """Synthesize speech by invoking the ``piper`` executable."""
+class PiperProvider(TTSProvider, StreamingTTSProvider):
+    """Synthesize speech by invoking the ``piper`` executable.
+
+    Implements the optional streaming capability: piper can write raw PCM to
+    stdout while it generates, so ``speech.streaming.enabled`` makes even a
+    single long sentence start playing early.
+    """
 
     name = "piper"
 
@@ -72,13 +101,15 @@ class PiperProvider(TTSProvider):
         )
         self._default_voice = self.settings.get("default_voice")
         self._speed_flag: str = str(self.settings.get("speed_flag") or "--length_scale")
+        self._raw_flag: str = str(self.settings.get("raw_flag") or "--output_raw")
         self._timeout: float = float(self.settings.get("timeout_seconds") or 120)
         extra_args = self.settings.get("extra_args") or []
         self._extra_args: list[str] = [str(arg) for arg in extra_args]
 
     # ------------------------------------------------------------------ api
 
-    def synthesize(self, request: SynthesisRequest) -> AudioClip:
+    def _build_command(self, request: SynthesisRequest) -> list[str]:
+        """The piper invocation for ``request``, minus the output destination."""
         if request.speed <= 0:
             raise SynthesisError(f"speed must be positive, got {request.speed}")
         model_path = self._resolve_model(request.voice)
@@ -97,7 +128,10 @@ class PiperProvider(TTSProvider):
             unknown = ", ".join(sorted(options))
             raise SynthesisError(f"Unknown piper options: {unknown} (supported: speaker)")
 
-        command += self._extra_args
+        return command + self._extra_args
+
+    def synthesize(self, request: SynthesisRequest) -> AudioClip:
+        command = self._build_command(request)
 
         with tempfile.TemporaryDirectory(prefix="tts-daemon-piper-") as tmp:
             output_path = Path(tmp) / "out.wav"
@@ -136,6 +170,91 @@ class PiperProvider(TTSProvider):
         if not data:
             raise SynthesisError("piper produced an empty audio file")
         return AudioClip(data=data, format=AudioFormat.WAV)
+
+    def synthesize_stream(self, request: SynthesisRequest) -> AudioStream:
+        """Stream raw PCM out of piper and wrap it as a live WAV.
+
+        Piper can write samples to stdout as it generates them, so playback
+        starts about one sentence-fragment in rather than after the whole
+        text. The raw PCM gets a WAV header whose length fields are
+        placeholders (see ``_audio.streaming_wav_header``), which is what lets
+        an ordinary WAV player consume it from a pipe.
+        """
+        command = [*self._build_command(request), self._raw_flag]
+        sample_rate = _read_sample_rate(self._resolve_model(request.voice))
+        logger.debug("Streaming piper: %s", " ".join(command))
+        try:
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except FileNotFoundError as exc:
+            raise SynthesisError(
+                f"piper binary not found: {self._binary!r}. "
+                "Install piper and/or set providers.piper.binary in the config."
+            ) from exc
+        except OSError as exc:
+            raise SynthesisError(f"Could not start piper: {exc}") from exc
+
+        stderr_chunks: list[bytes] = []
+        threading.Thread(target=_drain, args=(process.stderr, stderr_chunks), daemon=True).start()
+        # Feed the text on a thread: piper synthesizes line by line, so a long
+        # text could fill the pipe buffer and block us before we ever read the
+        # first sample — which would defeat the point of streaming.
+        threading.Thread(
+            target=_feed, args=(process, request.text.encode("utf-8")), daemon=True
+        ).start()
+
+        header = streaming_wav_header(sample_rate)
+        return AudioStream(
+            chunks=self._stream_chunks(process, header, stderr_chunks), format=AudioFormat.WAV
+        )
+
+    def _stream_chunks(
+        self,
+        process: subprocess.Popen[bytes],
+        header: bytes,
+        stderr_chunks: list[bytes],
+    ) -> Iterator[bytes]:
+        assert process.stdout is not None
+        # The header rides along with the first *audio* chunk rather than being
+        # yielded on its own, so a consumer that treats "first chunk" as "sound
+        # is on its way" (the queue publishes `speaking` there) is not fooled by
+        # 44 bytes of metadata arriving before piper has synthesized anything.
+        pending_header: bytes | None = header
+        produced = False
+        try:
+            while True:
+                # read1 returns as soon as *some* bytes are available, which is
+                # the difference between streaming and buffering.
+                chunk = process.stdout.read1(_STREAM_CHUNK_BYTES)
+                if not chunk:
+                    break
+                if pending_header is not None:
+                    chunk = pending_header + chunk
+                    pending_header = None
+                produced = True
+                yield chunk
+        finally:
+            if process.poll() is None:
+                # The consumer stopped early (an interrupt): piper is still
+                # synthesizing text nobody will hear, so end it.
+                process.kill()
+                process.wait(timeout=5)
+            with contextlib.suppress(OSError):
+                process.stdout.close()
+
+        returncode = process.wait(timeout=self._timeout)
+        if returncode != 0:
+            detail = _stderr_tail(b"".join(stderr_chunks))
+            hint = ""
+            if not produced and self._raw_flag in detail:
+                hint = " (does your piper spell it differently? set providers.piper.raw_flag)"
+            raise SynthesisError(f"piper exited with status {returncode}: {detail}{hint}")
+        if not produced:
+            raise SynthesisError("piper produced no audio")
 
     def voices(self) -> list[Voice]:
         voices = []
@@ -218,6 +337,34 @@ class PiperProvider(TTSProvider):
                 "Run 'tts-daemon download <voice>' or set providers.piper.default_voice."
             )
         return models[0]
+
+
+def _drain(pipe: IO[bytes] | None, into: list[bytes]) -> None:
+    """Read a pipe to EOF so a chatty child can never deadlock on a full buffer."""
+    if pipe is None:  # pragma: no cover - always a PIPE here
+        return
+    with contextlib.suppress(ValueError, OSError):
+        into.append(pipe.read())
+
+
+def _feed(process: subprocess.Popen[bytes], text: bytes) -> None:
+    """Write the text to piper's stdin and close it, ignoring an early exit."""
+    if process.stdin is None:  # pragma: no cover - always a PIPE here
+        return
+    with contextlib.suppress(BrokenPipeError, ValueError, OSError):
+        process.stdin.write(text)
+        process.stdin.close()
+
+
+def _read_sample_rate(model_path: Path) -> int:
+    """The voice's sample rate from its ``.onnx.json`` (needed for a WAV header)."""
+    config_path = model_path.parent / (model_path.name + ".json")
+    try:
+        raw = json_loads(config_path.read_text(encoding="utf-8"))
+        rate = int(raw["audio"]["sample_rate"])
+    except (OSError, JSONDecodeError, UnicodeDecodeError, KeyError, TypeError, ValueError):
+        return _DEFAULT_SAMPLE_RATE
+    return rate if rate > 0 else _DEFAULT_SAMPLE_RATE
 
 
 def _stderr_tail(stderr: bytes | None) -> str:

@@ -84,6 +84,7 @@ class EdgeProvider(TTSProvider):
     """Synthesize speech via the (optional) ``edge-tts`` package."""
 
     name = "edge"
+    output_format = AudioFormat.MP3
 
     def __init__(self, settings: dict | None = None) -> None:
         super().__init__(settings)

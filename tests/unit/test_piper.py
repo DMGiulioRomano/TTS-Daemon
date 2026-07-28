@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,16 +18,26 @@ import pytest
 
 from tests.conftest import make_clip
 from tts_daemon.core.errors import SynthesisError
-from tts_daemon.core.models import SynthesisRequest
+from tts_daemon.core.models import AudioFormat, SynthesisRequest
 from tts_daemon.providers.piper import PiperProvider, default_models_dir
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="fake piper is a POSIX script")
 
 FAKE_PIPER = """\
 #!/bin/sh
-# Fake piper: records argv and stdin, copies a fixture wav to --output_file.
+# Fake piper: records argv and stdin, copies a fixture wav to --output_file,
+# or writes raw PCM to stdout when asked to stream.
 printf '%s\\n' "$@" > "$PIPER_TEST_RECORD/argv.txt"
+echo $$ > "$PIPER_TEST_RECORD/pid.txt"
 cat > "$PIPER_TEST_RECORD/stdin.txt"
+case "$*" in
+  *--output?raw*)
+    [ -n "$PIPER_TEST_FAIL" ] && { echo "raw is not a flag here" >&2; exit 7; }
+    i=0
+    while [ $i -lt 512 ]; do printf '\\001\\002'; i=$((i + 1)); done
+    [ -n "$PIPER_TEST_SLOW" ] && sleep 30
+    exit 0 ;;
+esac
 out=""
 prev=""
 for arg in "$@"; do
@@ -240,3 +251,64 @@ class TestVoices:
     def test_empty_dir(self, fake_piper: SimpleNamespace, tmp_path: Path) -> None:
         provider = PiperProvider({"models_dir": str(tmp_path / "missing")})
         assert provider.voices() == []
+
+
+class TestStreaming:
+    """`--output_raw` piped straight out of piper, wrapped as a live WAV."""
+
+    def test_chunks_arrive_as_a_wav_stream(self, fake_piper: SimpleNamespace) -> None:
+        stream = fake_piper.provider().synthesize_stream(SynthesisRequest(text="ciao"))
+        assert stream.format is AudioFormat.WAV
+        data = b"".join(stream.chunks)
+        assert data.startswith(b"RIFF")
+        assert data[44:] == b"\x01\x02" * 512  # the fake's raw PCM
+        assert fake_piper.argv()[-1] == "--output_raw"
+        assert fake_piper.stdin() == "ciao"
+
+    def test_the_header_declares_the_voice_sample_rate(self, fake_piper: SimpleNamespace) -> None:
+        metadata = json.loads((fake_piper.models_dir / "en_US-alpha.onnx.json").read_text())
+        metadata["audio"]["sample_rate"] = 16000
+        (fake_piper.models_dir / "en_US-alpha.onnx.json").write_text(json.dumps(metadata))
+        stream = fake_piper.provider().synthesize_stream(SynthesisRequest(text="x"))
+        header = next(iter(stream.chunks))[:44]
+        assert int.from_bytes(header[24:28], "little") == 16000
+
+    def test_a_voice_without_metadata_falls_back_to_the_default_rate(
+        self, fake_piper: SimpleNamespace
+    ) -> None:
+        request = SynthesisRequest(text="x", voice="it_IT-beta")  # no sidecar json
+        header = next(iter(fake_piper.provider().synthesize_stream(request).chunks))[:44]
+        assert int.from_bytes(header[24:28], "little") == 22050
+
+    def test_the_raw_flag_is_configurable(self, fake_piper: SimpleNamespace) -> None:
+        provider = fake_piper.provider(raw_flag="--output-raw")
+        list(provider.synthesize_stream(SynthesisRequest(text="x")).chunks)
+        assert fake_piper.argv()[-1] == "--output-raw"
+
+    def test_a_failing_piper_raises_after_the_stream(
+        self, fake_piper: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("PIPER_TEST_FAIL", "1")
+        stream = fake_piper.provider().synthesize_stream(SynthesisRequest(text="x"))
+        with pytest.raises(SynthesisError, match="status 7"):
+            list(stream.chunks)
+
+    def test_abandoning_the_stream_kills_piper(
+        self, fake_piper: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An interrupt must not leave the engine synthesizing into the void."""
+        monkeypatch.setenv("PIPER_TEST_SLOW", "1")  # the fake lingers for 30s
+        stream = fake_piper.provider().synthesize_stream(SynthesisRequest(text="x"))
+        chunks = stream.chunks
+        next(chunks)  # playback started
+        chunks.close()  # ...and the queue abandons the stream on stop()
+
+        pid = int((fake_piper.bin_dir.parent / "record" / "pid.txt").read_text().strip())
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return  # gone, as it should be
+            time.sleep(0.02)
+        raise AssertionError("piper was left running after the stream was abandoned")

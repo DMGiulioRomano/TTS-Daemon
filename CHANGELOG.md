@@ -6,8 +6,150 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **`tts-daemon read` — a hotkey that speaks whatever you are looking at**
+  (#39). The founding use case, and the one thing the gateway could not do: it
+  had a queue, six engines and a stable API, but nothing anywhere in `src/`
+  could pick up text from the desktop. `read` captures the X11/Wayland **primary
+  selection** (what is highlighted right now — nothing to copy, no clipboard
+  clobbered), the clipboard, or piped stdin, and speaks it through a running
+  gateway with the same `--provider` / `--voice` / `--speed` / `--interrupt` /
+  `--url` / `--token` flags as `speak`. `--source auto` (the default) tries
+  stdin, then the selection, then the clipboard, and never triggers anything
+  interactive. `--max-chars` (default 4000, `0` disables) truncates at a word
+  boundary; hard-wrapped lines are joined so the synthesizer stops pausing at
+  the end of every visual line; `--print` shows what would be spoken without
+  contacting the gateway. Missing helpers produce the install line for *this*
+  platform (`wl-clipboard` on Wayland, `xclip`/`xsel` on X11), and macOS —
+  which has no primary selection — gets the workaround in the error message
+  ("bind your hotkey to send Cmd+C first, then read `--source clipboard`").
+  A new stdlib-only `tts_daemon.capture` module, no new runtime dependency, and
+  hotkey recipes for Hammerspoon, GNOME, sway/i3 and KDE in
+  `docs/reading-the-screen.md`.
+- **A landing page at the GitHub Pages root** (`docs/index.html`, #41). The
+  site had exactly one page — `/samples/` — and a dead root, so anyone who
+  trimmed the samples URL out of curiosity, or clicked the repo's *Website*
+  field, landed on nothing. The page does the one thing a README structurally
+  cannot: **it makes a sound above the fold**, with a labelled play button on
+  clips already committed under `docs/samples/audio/` — no install, no
+  scrolling, no second click — alongside the logo, the tagline and the three
+  install one-liners as copy buttons. Below: what it is in two sentences, the
+  engine table, the demo GIF, the playground screenshot, the integrations, and
+  links out. It also carries **Open Graph and Twitter card tags** pointing at a
+  committed 1280×640 image (`docs/assets/og.png`, regenerable from
+  `assets/og-card.html`), so a link to the site finally unfurls as something.
+  `/samples/` stays its own page — it is the full engine-by-engine comparison
+  and the README links straight to it — and the landing page carries a taster
+  plus a prominent link to it, rather than two pages that both half-do it.
+  Zero build step and zero external requests (inline CSS/JS, self-hosted
+  assets, no CDN, no fonts, no analytics): a page whose pitch is "your text
+  never leaves your machine" cannot phone home to render itself. Dark/light via
+  `prefers-color-scheme`, responsive down to a phone, keyboard-navigable, with
+  real labels on the audio — an inaccessible marketing site for a speech
+  project is the kind of irony people screenshot. `docs/_config.yml` keeps the
+  launch kit out of the published site, and `docs/releasing.md` gains a step to
+  re-read the page's claims at every release, since nothing regenerates them.
+- **Streaming synthesis at the provider level** (#37), the real floor under
+  sentence pipelining's time-to-first-sound. Pipelining got a *paragraph*
+  speaking in about one sentence of synthesis, but a single long sentence — or
+  any text below `speech.chunking.min_chars` — still waited for all of itself,
+  because a provider returned a complete clip. Engines that can emit audio
+  while generating now declare it by implementing the **optional**
+  `StreamingTTSProvider.synthesize_stream`; the three-method `TTSProvider`
+  contract is unchanged and providers without it are unaffected. `piper` gets
+  it first (raw PCM on stdout via `--output_raw`, spellable as
+  `providers.piper.raw_flag`), which covers the default local engine.
+  `AudioPlayer.play_stream` grows a streaming path that feeds a pipe-capable
+  command's stdin as chunks arrive, with the same interruption guarantees —
+  `stop`/`interrupt` kill playback mid-stream and end the engine rather than
+  leaving it synthesizing into the void — and falls back to buffering where no
+  such command exists, so every player stays correct. The utterance lifecycle
+  is unchanged from a client's point of view: same id, same states, same
+  events, with `speaking` published when the **first chunk** plays. The two
+  interactions the issue asked to settle: the **cache** still works (chunks are
+  accumulated while playing and stored only if the stream completes, so a
+  repeat is an instant hit and an interrupted stream is never cached
+  truncated), and streaming **replaces** sentence chunking for an utterance
+  rather than running alongside it. Opt-in via `speech.streaming.enabled`
+  (default off) until it has real-world mileage.
+- **`tts-daemon listen` — hear a remote daemon on your own machine** (#34).
+  Playback used to happen wherever the daemon ran, which is exactly backwards
+  for the self-hosted audience: they run services on a headless box and sit in
+  front of a laptop. A listener follows the gateway's SSE event stream (no extra
+  dependency in a client that may be installed without the server extras),
+  fetches each utterance's audio from `/v1/synthesize` as it becomes current,
+  and plays it through the same `players/` adapters the server uses — so format
+  routing, interruption and the "no playback command found" hint all come for
+  free. `stop`/`interrupt` cross the wire and cut playback off promptly instead
+  of waiting for the clip to drain, because `queue.cleared` is published on
+  every clear even when the server's own queue was empty. Reconnects with
+  backoff and says so once rather than in a loop; `Ctrl-C` leaves no orphaned
+  player process. Listeners are **subscribers, not consumers** — several may run
+  at once and each hears everything, since nothing about them is stored
+  server-side. The documented topology is a server with `playback.backend: null`
+  whose listeners are the only output (`speaking` then means "handed to
+  listeners"); a server that also plays locally works too, with the listener as
+  a best-effort echo. Documented in `docs/installation.md` as "daemon on a
+  server, ears on a laptop", with the note that this is exactly the case for
+  `server.auth_token`.
+- **`tts-daemon read --source region` — drag a rectangle, OCR it, hear it**
+  (#40). Covers everything that is a *picture* of text and therefore cannot be
+  selected: a scanned PDF, a screenshot someone sent you, a slide, a subtitle
+  burned into a video. Per-platform region capture (`screencapture -i -x` on
+  macOS, `maim`/`import`/`scrot` on X11, the `slurp` + `grim` two-step on
+  Wayland) feeding `tesseract`, with `--ocr-lang` (`ita`, `eng+ita`) for the
+  non-English users who need it most; without the flag the locale's language is
+  used *if* tesseract has it installed, since guessing one that is missing would
+  turn working OCR into an error. **Cancelling is not an error** — Escape means
+  no speech and a zero exit, which needs more than the exit status to detect
+  (`screencapture` exits `0` and simply writes no file, while the X11 tools exit
+  non-zero, so "no file, or an empty one" is the signal). The screenshot lives
+  in a `TemporaryDirectory` that is gone when the command exits on every path;
+  a picture of someone's screen must not be left behind in `/tmp`. Interactive
+  capture gets its own much longer timeout — it is waiting for a human, not for
+  a program. Deliberately scoped to a *dragged region*: OCR has no reliable
+  reading order, so a whole-screen capture would read the menu bar and the clock
+  alongside what you wanted, and `region` is therefore never something `auto`
+  falls into.
+- **`install.sh` sets up a macOS launchd user agent**, matching the Linux
+  systemd path so the daemon starts with your session on both platforms (#36).
+  Writes `~/Library/LaunchAgents/io.github.dmgiulioromano.tts-daemon.plist`
+  (`RunAtLoad` + `KeepAlive`, logging to `~/Library/Logs/tts-daemon.log`) and
+  loads it with `launchctl bootstrap gui/$(id -u)`, not the deprecated
+  `launchctl load`. Re-running replaces and reloads it cleanly (`bootout` then
+  `bootstrap`, since bootstrapping a loaded label is an error rather than a
+  reload); `--uninstall` boots it out and removes the plist, and `--purge` also
+  deletes the log. No `sudo` — a **user** agent, like the rest of the script.
+  The plist pins an explicit `PATH` including `~/.local/bin` and Homebrew,
+  without which an agent's minimal environment starts the daemon but leaves it
+  unable to find `piper`. The prompt and flags are now platform-neutral —
+  `--service`/`--no-service` and `TTS_DAEMON_SETUP_SERVICE`, with
+  `--systemd`/`--no-systemd` and `TTS_DAEMON_SETUP_SYSTEMD` still accepted.
+
+### Changed
+
+- **OpenAI-compat `response_format` now negotiates against what the resolved
+  provider actually produces** instead of accepting only `wav` (#35). Asking an
+  MP3 engine (`edge`, `openai`, `elevenlabs`) for `mp3` works and is served as
+  `audio/mpeg`; the WAV engines (`piper`, `kokoro`, `tone`) keep serving `wav`;
+  omitting the field accepts whatever the provider returns. Nothing is
+  transcoded — an invisible `ffmpeg` requirement would contradict the project's
+  dependency stance — so an unsatisfiable combination is a `422` that names the
+  providers which *can* satisfy it ("use `response_format='wav'`, or ask for
+  `'mp3'` from `model='edge'`"), and `opus`/`aac`/`flac`/`pcm` fail the same way
+  rather than being silently ignored. Providers now declare their container
+  format as `TTSProvider.output_format`, so the check costs no synthesis;
+  `docs/api.md` states plainly which combinations work.
+
 ### Fixed
 
+- **The logo still said `tts-gateway`.** The wordmark in `assets/logo.svg` and
+  `assets/logo-dark.svg` — the first thing anyone sees at the top of the README
+  — was missed by the rename in #26, as was the heading on the audio samples
+  page. (`assets/demo.gif` and `assets/hook.gif` still show the old command
+  name too; those need re-recording with `vhs`, which is not something a PR can
+  do.)
 - **README no longer undersells what ships.** It presented Kokoro as a future
   engine ("new engines (Kokoro, XTTS, cloud APIs...) drop in") when six
   providers are already shipping, claimed **four** runtime dependencies when

@@ -18,6 +18,7 @@
 
 <p align="center">
   <a href="https://dmgiulioromano.github.io/TTS-Daemon/samples/">🔊 Hear it</a> ·
+  <a href="https://dmgiulioromano.github.io/TTS-Daemon/">Website</a> ·
   <a href="#install">Install</a> ·
   <a href="#the-api-in-30-seconds">API</a> ·
   <a href="#included-integrations">Integrations</a> ·
@@ -103,6 +104,22 @@ playback         : available
 speaking         : (idle)
 queued           : 0/64
 ```
+
+### Hear what you are looking at
+
+Bind a key to `read` and the daemon speaks whatever is highlighted, anywhere —
+a PDF viewer, a terminal, an editor, a native app:
+
+```console
+$ tts-daemon read --interrupt        # the primary selection, spoken now
+[4b2f0a91c7de] synthesizing via piper
+```
+
+`--source clipboard` is the macOS route (it has no primary selection),
+`--source stdin` composes with pipes, and `--source region` drags a rectangle
+and OCRs it — for anything that is a *picture* of text. Hotkey recipes for
+macOS, GNOME and sway are in
+[docs/reading-the-screen.md](docs/reading-the-screen.md).
 
 ### Or open the playground
 
@@ -226,8 +243,15 @@ data: {"type":"utterance.speaking","data":{"id":"315bd4f23a74","state":"speaking
   (Alt+A) on ChatGPT/Claude/Gemini or any configurable site.
 - **Claude Code** — a [hook script](integrations/claude-code) that reads
   Claude's replies and notifications aloud.
-- **Terminal** — the `tts-daemon` CLI (`speak`, `stop`, `status`, `voices`,
-  `providers`, `synthesize`), plus [shell aliases](examples/README.md).
+- **Your desktop** — `tts-daemon read` on a hotkey speaks the current
+  selection, the clipboard, or a region you drag (OCR'd), in any application.
+  See [docs/reading-the-screen.md](docs/reading-the-screen.md).
+- **Another machine** — `tts-daemon listen` follows a remote gateway and plays
+  its speech on *your* speakers, so the daemon can live on a headless server.
+  See [docs/installation.md](docs/installation.md#daemon-on-a-server-ears-on-a-laptop).
+- **Terminal** — the `tts-daemon` CLI (`speak`, `read`, `listen`, `stop`,
+  `status`, `voices`, `providers`, `synthesize`), plus
+  [shell aliases](examples/README.md).
 - **Your code** — a zero-dependency Python client
   (`tts_daemon.client.GatewayClient`) and [examples](examples) for REST and
   WebSocket.
@@ -286,6 +310,7 @@ with no gateway changes. Walkthrough: [docs/providers.md](docs/providers.md).
 | | |
 | --- | --- |
 | [docs/installation.md](docs/installation.md) | Install, Piper voices, audio output, service setup |
+| [docs/reading-the-screen.md](docs/reading-the-screen.md) | `tts-daemon read`, hotkey recipes, region OCR |
 | [docs/configuration.md](docs/configuration.md) | Every option, file + env layering |
 | [docs/api.md](docs/api.md) | REST + WebSocket reference |
 | [docs/architecture.md](docs/architecture.md) | Design, layers, threading model |

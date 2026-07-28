@@ -30,7 +30,14 @@ Neither uses an external secret: PyPI uses OIDC, GHCR uses the built-in
    add a fresh empty `## [Unreleased]`, and update the link definitions at the
    bottom. `scripts/release_notes.py` extracts this section for the GitHub
    Release, so it must be non-empty.
-3. Commit, then tag and push:
+3. **Re-read the claims in `README.md` and `docs/index.html`.** Both restate
+   what the project does — engine list, install commands, endpoint names — and
+   nothing regenerates them, so they drift silently. (The pre-launch audit
+   found four wrong claims in the README alone: a stale dependency count,
+   engines described as future work that had already shipped, and two missing
+   endpoints.) A landing page that lies about the product is worse than no
+   landing page.
+4. Commit, then tag and push:
 
    ```sh
    git commit -am "Release X.Y.Z"

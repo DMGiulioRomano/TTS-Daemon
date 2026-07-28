@@ -63,6 +63,19 @@ class ChunkingConfig(_StrictModel):
     min_chars: int = Field(default=400, ge=1)
 
 
+class StreamingConfig(_StrictModel):
+    """Provider-level streaming synthesis (audio starts before it is finished).
+
+    Sentence pipelining lowers time-to-first-sound to about one sentence of
+    synthesis; this lowers the floor under it for engines that can emit audio
+    while generating, so even a single long sentence starts playing early.
+    Off by default until it has real-world mileage; providers that do not
+    implement the capability are unaffected either way.
+    """
+
+    enabled: bool = False
+
+
 class SpeechConfig(_StrictModel):
     """Provider selection and queue behaviour."""
 
@@ -73,6 +86,7 @@ class SpeechConfig(_StrictModel):
     history_size: int = Field(default=50, ge=0)
     max_text_length: int = Field(default=10_000, ge=1)
     chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
+    streaming: StreamingConfig = Field(default_factory=StreamingConfig)
 
 
 class PlaybackConfig(_StrictModel):
@@ -271,6 +285,9 @@ speech:
   chunking:              # speak sentence 1 while sentence 2 synthesizes (long texts)
     enabled: true        # false = one clip per utterance (previous behaviour)
     min_chars: 400       # only texts at least this long are split into sentences
+  streaming:             # start playing before synthesis finishes (piper only, for now)
+    enabled: false       # opt-in; engines without the capability are unaffected
+                         # takes precedence over chunking when both would apply
 
 playback:
   backend: auto          # auto | command | null (null = synthesize but stay silent)

@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tts-daemon — a local text-to-speech gateway you can hear right now</title>
+<meta name="description" content="Send text from anywhere — a browser, your editor, a shell script — and hear it spoken on your machine. Six interchangeable engines behind one API. Local-first: your text never has to leave your computer.">
+
+<!-- Link previews (HN, Reddit, X, Slack). The image is a committed 1280x640
+     PNG, and every URL here must be absolute or the unfurl silently fails. -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="tts-daemon">
+<meta property="og:title" content="tts-daemon — hear it before you install it">
+<meta property="og:description" content="A local text-to-speech gateway: send text from anywhere, hear it on your machine. Six interchangeable engines behind one API, no cloud required.">
+<meta property="og:url" content="https://dmgiulioromano.github.io/TTS-Daemon/">
+<meta property="og:image" content="https://dmgiulioromano.github.io/TTS-Daemon/assets/og.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="tts-daemon: a local text-to-speech gateway with interchangeable engines.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="tts-daemon — hear it before you install it">
+<meta name="twitter:description" content="A local text-to-speech gateway: send text from anywhere, hear it on your machine. Six interchangeable engines behind one API, no cloud required.">
+<meta name="twitter:image" content="https://dmgiulioromano.github.io/TTS-Daemon/assets/og.png">
+
+<!-- Everything is inline and self-hosted: no CDN, no fonts, no analytics, not
+     one third-party request. A page whose pitch is "your text never leaves
+     your machine" cannot phone home to three companies to render itself. -->
+<style>
+  :root {
+    color-scheme: light dark;
+    --accent: #6366f1;
+    --accent-ink: #ffffff;
+    --fg: #1f2937;
+    --bg: #ffffff;
+    --bg-soft: #f6f7fb;
+    --muted: #6b7280;
+    --line: #e5e7eb;
+    --code-bg: #f3f4f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --accent: #818cf8;
+      --accent-ink: #10121a;
+      --fg: #e5e7eb;
+      --bg: #0d1117;
+      --bg-soft: #151b24;
+      --muted: #9ca3af;
+      --line: #30363d;
+      --code-bg: #161b22;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: var(--fg);
+    background: var(--bg);
+    overflow-wrap: break-word;
+  }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 0 1.1rem; }
+  a { color: var(--accent); }
+  a:focus-visible, button:focus-visible, audio:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 6px;
+  }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+  /* Keyboard users land here first. */
+  .skip {
+    position: absolute; left: -9999px; top: 0;
+    background: var(--accent); color: var(--accent-ink);
+    padding: .6rem 1rem; z-index: 10;
+  }
+  .skip:focus { left: 0; }
+
+  header { padding: 3rem 0 2.5rem; background: var(--bg-soft); border-bottom: 1px solid var(--line); }
+  .logo { width: min(340px, 72vw); height: auto; display: block; }
+  h1 {
+    font-size: clamp(1.5rem, 4.5vw, 2.1rem);
+    line-height: 1.25; margin: 1.4rem 0 .6rem; max-width: 22ch;
+  }
+  .lead { color: var(--muted); margin: 0 0 1.6rem; max-width: 58ch; }
+
+  /* --- the part that makes noise ------------------------------------- */
+  .hear {
+    background: var(--bg); border: 1px solid var(--line); border-radius: 14px;
+    padding: 1.1rem 1.2rem; margin-bottom: 1.8rem;
+  }
+  .hear-row { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+  .play {
+    display: inline-flex; align-items: center; gap: .6rem;
+    background: var(--accent); color: var(--accent-ink);
+    border: 0; border-radius: 999px; padding: .7rem 1.4rem;
+    font: inherit; font-weight: 650; cursor: pointer;
+  }
+  .play:hover { filter: brightness(1.08); }
+  .play .glyph { font-size: 1.05em; line-height: 1; }
+  .said { color: var(--muted); font-size: .95rem; margin: .8rem 0 0; }
+  .said q { color: var(--fg); font-style: italic; }
+  .voices { display: flex; gap: .4rem; flex-wrap: wrap; }
+  .voice {
+    background: transparent; color: var(--fg); border: 1px solid var(--line);
+    border-radius: 999px; padding: .35rem .8rem; font: inherit; font-size: .85rem;
+    cursor: pointer;
+  }
+  .voice[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .hear audio { width: 100%; margin-top: .9rem; }
+
+  /* --- install one-liners --------------------------------------------- */
+  .install { display: grid; gap: .55rem; }
+  .cmd {
+    display: flex; align-items: center; gap: .6rem; min-width: 0;
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: .55rem .6rem .55rem .85rem;
+  }
+  /* min-width:0 is what stops a long nowrap command from widening the whole
+     page: a flex item defaults to min-width:auto and refuses to shrink below
+     its content, which on a phone scrolls the entire body sideways. */
+  .cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font-size: .88rem; }
+  .copy {
+    flex: none; background: transparent; color: var(--muted);
+    border: 1px solid var(--line); border-radius: 7px;
+    padding: .3rem .6rem; font: inherit; font-size: .8rem; cursor: pointer;
+  }
+  .copy:hover { color: var(--fg); border-color: var(--accent); }
+  .cta { margin-top: 1.6rem; display: flex; gap: .6rem 1.2rem; flex-wrap: wrap; align-items: center; }
+  .button {
+    display: inline-block; background: var(--accent); color: var(--accent-ink);
+    text-decoration: none; border-radius: 8px; padding: .6rem 1.1rem; font-weight: 600;
+  }
+
+  main { padding: 2.6rem 0 1rem; }
+  section { margin-bottom: 3rem; }
+  h2 { font-size: 1.3rem; margin: 0 0 .8rem; }
+  h2 .hash { color: var(--muted); font-weight: 400; }
+  figure { margin: 0; }
+  figure img {
+    max-width: 100%; height: auto; display: block;
+    border: 1px solid var(--line); border-radius: 10px;
+  }
+  figcaption { color: var(--muted); font-size: .88rem; margin-top: .5rem; }
+
+  .scroll-x { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 620px; }
+  th, td { text-align: left; padding: .55rem .7rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  td code { font-size: .88em; background: var(--code-bg); padding: .1rem .35rem; border-radius: 5px; }
+
+  ul.plain { list-style: none; padding: 0; display: grid; gap: .7rem; }
+  ul.plain li { padding-left: 1.4rem; position: relative; }
+  ul.plain li::before { content: "▸"; color: var(--accent); position: absolute; left: 0; }
+
+  footer {
+    border-top: 1px solid var(--line); padding: 1.8rem 0 3rem;
+    color: var(--muted); font-size: .9rem;
+  }
+  footer a { margin-right: 1rem; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<a class="skip" href="#main">Skip to content</a>
+
+<header>
+  <div class="wrap">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+      <img class="logo" src="assets/logo.svg" alt="tts-daemon" width="640" height="140">
+    </picture>
+
+    <h1>Send text from anywhere. Hear it on your machine.</h1>
+    <p class="lead">
+      A local HTTP/WebSocket text-to-speech gateway with interchangeable engines.
+      Six of them ship today — from fully offline to premium cloud — behind one
+      stable API.
+    </p>
+
+    <!-- The one thing a README structurally cannot do: make a sound. -->
+    <div class="hear">
+      <div class="hear-row">
+        <button class="play" id="play" type="button"
+                aria-label="Play a sample of the Piper voice">
+          <span class="glyph" aria-hidden="true">▶</span>
+          <span id="play-label">Hear it</span>
+        </button>
+        <div class="voices" role="group" aria-label="Choose a sample voice">
+          <button class="voice" type="button" aria-pressed="true"
+                  data-src="samples/audio/piper-en_US-lessac-medium-1.wav"
+                  data-text="This is the Piper voice speaking through the gateway."
+                  data-label="Piper, English">Piper · English</button>
+          <button class="voice" type="button" aria-pressed="false"
+                  data-src="samples/audio/piper-it_IT-paola-medium-1.wav"
+                  data-text="Questa è la voce italiana del gateway."
+                  data-label="Piper, Italian">Piper · Italiano</button>
+          <button class="voice" type="button" aria-pressed="false"
+                  data-src="samples/audio/tone-beep.wav"
+                  data-text="Beep beep."
+                  data-label="the built-in tone engine">tone · no engine</button>
+        </div>
+      </div>
+      <p class="said">It says: <q id="said">This is the Piper voice speaking through the gateway.</q></p>
+      <!-- A real, labelled player as well as the button: it keeps the page
+           usable with a screen reader, with JavaScript off, and for anyone who
+           wants a seek bar. -->
+      <audio id="audio" controls preload="none"
+             src="samples/audio/piper-en_US-lessac-medium-1.wav"
+             aria-label="Sample audio: Piper, English"></audio>
+      <p class="said">
+        Nothing is installed yet — these are pre-rendered clips.
+        <a href="samples/">Compare every engine and voice →</a>
+      </p>
+    </div>
+
+    <div class="install">
+      <div class="cmd">
+        <code id="cmd-pip">pip install tts-daemon</code>
+        <button class="copy" type="button" data-copy="cmd-pip"
+                aria-label="Copy the pip install command">Copy</button>
+      </div>
+      <div class="cmd">
+        <code id="cmd-curl">curl -fsSL https://raw.githubusercontent.com/DMGiulioRomano/TTS-Daemon/main/scripts/install.sh | sh</code>
+        <button class="copy" type="button" data-copy="cmd-curl"
+                aria-label="Copy the one-line install script command">Copy</button>
+      </div>
+      <div class="cmd">
+        <code id="cmd-docker">docker run --rm -p 5111:5111 ghcr.io/dmgiulioromano/tts-daemon</code>
+        <button class="copy" type="button" data-copy="cmd-docker"
+                aria-label="Copy the docker run command">Copy</button>
+      </div>
+    </div>
+
+    <p class="cta">
+      <a class="button" href="https://github.com/DMGiulioRomano/TTS-Daemon">View on GitHub</a>
+      <a href="https://github.com/DMGiulioRomano/TTS-Daemon#readme">Read the docs</a>
+      <a href="https://pypi.org/project/tts-daemon/">PyPI</a>
+    </p>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap">
+
+    <section>
+      <h2>What it is</h2>
+      <p>
+        A small daemon that runs on your machine and speaks text you send it over
+        HTTP or WebSocket, with a real playback queue: utterances play in order,
+        <code>interrupt</code> cuts in immediately, one call silences everything.
+      </p>
+      <p>
+        The engine is a plug-in choice, not a rewrite — the same request works
+        whether it is answered by a local neural voice or a cloud API — and with
+        the local engines the text never leaves your computer.
+      </p>
+      <figure>
+        <img src="assets/demo.gif" width="720"
+             alt="Terminal recording: starting the daemon, speaking a line, interrupting it, and checking the queue status.">
+        <figcaption>Serve, speak, interrupt, check the queue — the whole loop.</figcaption>
+      </figure>
+    </section>
+
+    <section>
+      <h2>Six engines, one API</h2>
+      <div class="scroll-x">
+        <table>
+          <thead>
+            <tr><th>Engine</th><th>Where it runs</th><th>Setup</th><th>Notes</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>piper</code></td><td>local, offline</td>
+              <td><code>pip install piper-tts</code></td>
+              <td>Fast, good quality, the default choice</td>
+            </tr>
+            <tr>
+              <td><code>kokoro</code></td><td>local, offline</td>
+              <td><code>pip install 'tts-daemon[kokoro]'</code></td>
+              <td>~82M-parameter neural voice, better prosody</td>
+            </tr>
+            <tr>
+              <td><code>tone</code></td><td>local, offline</td>
+              <td>none — built in</td>
+              <td>Beeps the text; proves the pipeline with zero setup</td>
+            </tr>
+            <tr>
+              <td><code>edge</code></td><td>cloud (Microsoft)</td>
+              <td><code>pip install 'tts-daemon[edge]'</code></td>
+              <td>Hundreds of neural voices, no API key; unofficial endpoint</td>
+            </tr>
+            <tr>
+              <td><code>openai</code></td><td>cloud (paid)</td>
+              <td><code>$OPENAI_API_KEY</code></td>
+              <td><code>gpt-4o-mini-tts</code>, <code>tts-1</code>, <code>tts-1-hd</code></td>
+            </tr>
+            <tr>
+              <td><code>elevenlabs</code></td><td>cloud (paid)</td>
+              <td><code>$ELEVENLABS_API_KEY</code></td>
+              <td>Voices fetched live from your account</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="said">
+        Cloud engines are never selected automatically — you opt in explicitly.
+        <a href="samples/">Hear the local ones →</a>
+      </p>
+    </section>
+
+    <section>
+      <h2>A playground, served by the daemon itself</h2>
+      <figure>
+        <img src="assets/playground.png" width="820"
+             alt="The web playground: a text box, provider, voice and speed controls, and a live panel showing the current utterance, the queue, and lifecycle events.">
+        <figcaption>
+          Open <code>http://127.0.0.1:5111/</code> after starting it: type, pick a
+          voice, hear it, and watch the queue and events update live.
+        </figcaption>
+      </figure>
+    </section>
+
+    <section>
+      <h2>Things that can talk to it</h2>
+      <ul class="plain">
+        <li>
+          <strong>Your desktop.</strong> <code>tts-daemon read</code> on a hotkey
+          speaks whatever is selected — in a PDF viewer, an editor, any app — or
+          OCRs a region you drag.
+        </li>
+        <li>
+          <strong>Your browser.</strong> A userscript that speaks selected text on
+          any page, and can auto-read new chat replies.
+        </li>
+        <li>
+          <strong>Your coding agent.</strong> A Claude Code hook that reads replies
+          and notifications aloud.
+        </li>
+        <li>
+          <strong>Any OpenAI TTS client.</strong> Point its <code>base_url</code> at
+          the daemon and it synthesizes locally instead.
+        </li>
+        <li>
+          <strong>Another machine.</strong> <code>tts-daemon listen</code> plays a
+          remote daemon's speech on your own speakers, so it can live on a headless
+          server.
+        </li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Sixty seconds</h2>
+      <div class="install">
+        <div class="cmd">
+          <code id="cmd-serve">tts-daemon serve</code>
+          <button class="copy" type="button" data-copy="cmd-serve"
+                  aria-label="Copy the serve command">Copy</button>
+        </div>
+        <div class="cmd">
+          <code id="cmd-speak">tts-daemon speak "It works"</code>
+          <button class="copy" type="button" data-copy="cmd-speak"
+                  aria-label="Copy the speak command">Copy</button>
+        </div>
+      </div>
+      <p class="said">
+        It beeps until you give it a voice — <code>pip install piper-tts</code> and
+        <code>tts-daemon download en_US-lessac-medium</code> — and then it talks.
+      </p>
+    </section>
+
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a href="https://github.com/DMGiulioRomano/TTS-Daemon">Repository</a>
+    <a href="samples/">Audio samples</a>
+    <a href="https://github.com/DMGiulioRomano/TTS-Daemon#readme">Documentation</a>
+    <a href="https://github.com/DMGiulioRomano/TTS-Daemon/discussions">Discussions</a>
+    <a href="https://pypi.org/project/tts-daemon/">PyPI</a>
+    <p>MIT licensed. Runs on your machine.</p>
+  </div>
+</footer>
+
+<script>
+(function () {
+  "use strict";
+
+  var audio = document.getElementById("audio");
+  var play = document.getElementById("play");
+  var playLabel = document.getElementById("play-label");
+  var said = document.getElementById("said");
+  var voices = Array.prototype.slice.call(document.querySelectorAll(".voice"));
+
+  function select(button) {
+    voices.forEach(function (other) {
+      other.setAttribute("aria-pressed", String(other === button));
+    });
+    audio.src = button.dataset.src;
+    audio.setAttribute("aria-label", "Sample audio: " + button.dataset.label);
+    play.setAttribute("aria-label", "Play a sample of " + button.dataset.label);
+    said.textContent = button.dataset.text;
+  }
+
+  voices.forEach(function (button) {
+    button.addEventListener("click", function () {
+      select(button);
+      audio.play();
+    });
+  });
+
+  play.addEventListener("click", function () {
+    if (audio.paused) { audio.play(); } else { audio.pause(); }
+  });
+
+  audio.addEventListener("play", function () { playLabel.textContent = "Playing…"; });
+  audio.addEventListener("pause", function () { playLabel.textContent = "Hear it"; });
+  audio.addEventListener("ended", function () { playLabel.textContent = "Hear it again"; });
+
+  // Copy buttons. navigator.clipboard needs a secure context, so keep a
+  // fallback rather than leaving the button silently dead over plain HTTP.
+  document.querySelectorAll(".copy").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var text = document.getElementById(button.dataset.copy).textContent;
+      var done = function () {
+        var previous = button.textContent;
+        button.textContent = "Copied";
+        setTimeout(function () { button.textContent = previous; }, 1400);
+      };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(done, fallback);
+      } else {
+        fallback();
+      }
+      function fallback() {
+        var field = document.createElement("textarea");
+        field.value = text;
+        field.setAttribute("readonly", "");
+        field.style.position = "fixed";
+        field.style.opacity = "0";
+        document.body.appendChild(field);
+        field.select();
+        try { document.execCommand("copy"); done(); } catch (error) { /* leave it */ }
+        document.body.removeChild(field);
+      }
+    });
+  });
+})();
+</script>
+
+</body>
+</html>

@@ -102,11 +102,37 @@ Request (OpenAI's schema):
 | `model`           | string | *required* | `tts-1`/`tts-1-hd` → gateway default provider; a registered provider name (`piper`, `tone`) selects it explicitly. |
 | `input`           | string | *required* | Text to speak.                                               |
 | `voice`           | string | *required* | Mapped via `openai_compat.voice_aliases`; an unmapped standard OpenAI voice (`alloy`, `nova`, …) falls back to the provider default; anything else is passed through as a provider voice id. |
-| `response_format` | string | *unset*    | Only `wav` is supported today; other values → 422.          |
+| `response_format` | string | *unset*    | Chooses among the formats providers produce **natively** (see the table below); nothing is transcoded. Omit it to accept whatever the provider returns. |
 | `speed`           | number | `1.0`      | OpenAI range `0.25`–`4.0`.                                   |
 
-Returns raw audio bytes (`audio/wav`). An `Authorization` header is accepted
-and ignored (until [#18](https://github.com/DMGiulioRomano/TTS-Daemon/issues/18)).
+Returns raw audio bytes with the matching content type. When
+`server.auth_token` is set, the OpenAI client's `api_key` must equal that token
+(clients send it as `Authorization: Bearer`); with auth off the key is ignored.
+
+### Which `response_format` works with which provider
+
+The gateway serves each provider's native format and never transcodes — an
+invisible dependency on an `ffmpeg` binary would contradict the project's whole
+dependency stance. So the field selects a format that some provider can already
+produce:
+
+| `response_format` | Providers that satisfy it        | Content type |
+| ----------------- | -------------------------------- | ------------ |
+| *unset*           | all (you get the native format)  | native       |
+| `wav`             | `piper`, `kokoro`, `tone`        | `audio/wav`  |
+| `mp3`             | `edge`, `openai`, `elevenlabs`   | `audio/mpeg` |
+| `opus`, `aac`, `flac`, `pcm` | *(none)*              | —            |
+
+Any other combination is a `422` whose message names the way out — e.g. asking
+`piper` for `mp3`:
+
+```json
+{ "detail": "provider 'piper' produces 'wav' audio and this endpoint never transcodes, so response_format 'mp3' cannot be served by it. Use response_format='wav', or ask for 'mp3' from a provider that produces it: model='edge' or model='elevenlabs' or model='openai'." }
+```
+
+If you need a format no provider emits, convert it on your side (`ffmpeg -i
+out.wav out.opus`) — the gateway deliberately stays out of the transcoding
+business.
 
 ```python
 from openai import OpenAI

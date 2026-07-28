@@ -11,6 +11,7 @@ import threading
 import time
 import uuid
 import wave
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -34,12 +35,32 @@ class AudioFormat(str, Enum):
         """File suffix (including the dot) used for temporary files."""
         return f".{self.value}"
 
+    @classmethod
+    def from_media_type(cls, media_type: str) -> AudioFormat:
+        """The format a ``Content-Type`` names, for clients reading audio back.
+
+        Parameters after the type (``audio/wav; charset=…``) are ignored, and
+        an unrecognized type falls back to WAV — the format every provider
+        that does not say otherwise produces.
+        """
+        base = media_type.split(";")[0].strip().lower()
+        return _FORMATS_BY_MEDIA_TYPE.get(base, cls.WAV)
+
 
 _MEDIA_TYPES: dict[AudioFormat, str] = {
     AudioFormat.WAV: "audio/wav",
     AudioFormat.MP3: "audio/mpeg",
     AudioFormat.OGG: "audio/ogg",
     AudioFormat.FLAC: "audio/flac",
+}
+
+#: The reverse map, plus the aliases servers and browsers also use.
+_FORMATS_BY_MEDIA_TYPE: dict[str, AudioFormat] = {
+    **{media_type: fmt for fmt, media_type in _MEDIA_TYPES.items()},
+    "audio/x-wav": AudioFormat.WAV,
+    "audio/wave": AudioFormat.WAV,
+    "audio/mp3": AudioFormat.MP3,
+    "audio/x-flac": AudioFormat.FLAC,
 }
 
 
@@ -76,6 +97,35 @@ class AudioClip:
                 return wav.getnframes() / rate
         except (wave.Error, EOFError):
             return None
+
+
+@dataclass
+class AudioStream:
+    """Audio that arrives in pieces, while it is still being generated.
+
+    The optional counterpart to :class:`AudioClip`, for engines that can emit
+    sound before they have finished synthesizing (Piper writing raw PCM to
+    stdout, a cloud API's streaming endpoint). ``chunks`` is consumed exactly
+    once, and each chunk is a piece of a **stream in ``format``** — a WAV
+    stream begins with a header whose length fields are placeholders, so a
+    player can start on the first chunk without knowing the total.
+
+    Exceptions raised while iterating propagate to the caller: a provider that
+    dies mid-stream fails the utterance, and the audio already played stays
+    played.
+    """
+
+    chunks: Iterator[bytes]
+    format: AudioFormat = AudioFormat.WAV
+
+    def collect(self) -> AudioClip:
+        """Drain the stream into an ordinary clip (the non-streaming fallback)."""
+        data = b"".join(self.chunks)
+        if self.format is AudioFormat.WAV:
+            from tts_daemon.providers._audio import finalize_wav
+
+            data = finalize_wav(data)
+        return AudioClip(data=data, format=self.format)
 
 
 @dataclass(frozen=True)

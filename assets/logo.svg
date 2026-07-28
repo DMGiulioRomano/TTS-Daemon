@@ -7,5 +7,5 @@
   <path d="M106 36 A48 48 0 0 1 106 104" fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round" opacity="0.45"/>
   <!-- Wordmark -->
   <text x="150" y="92" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"
-        font-size="64" font-weight="700" letter-spacing="-1" fill="#1f2937">tts<tspan fill="#6366f1">-</tspan>gateway</text>
+        font-size="64" font-weight="700" letter-spacing="-1" fill="#1f2937">tts<tspan fill="#6366f1">-</tspan>daemon</text>
 </svg>

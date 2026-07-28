@@ -23,6 +23,9 @@ speech:
   chunking:              # speak sentence 1 while sentence 2 synthesizes (long texts)
     enabled: true        # false = one clip per utterance (previous behaviour)
     min_chars: 400       # only texts at least this long are split into sentences
+  streaming:             # start playing before synthesis finishes (piper only, for now)
+    enabled: false       # opt-in; engines without the capability are unaffected
+                         # takes precedence over chunking when both would apply
 
 playback:
   backend: auto          # auto | command | null (null = synthesize but stay silent)

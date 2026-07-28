@@ -11,8 +11,8 @@ import pytest
 
 from tests.conftest import make_clip
 from tts_daemon.config import PlaybackConfig
-from tts_daemon.core.errors import ConfigError, PlaybackError
-from tts_daemon.core.models import AudioClip, AudioFormat
+from tts_daemon.core.errors import ConfigError, PlaybackError, SynthesisError
+from tts_daemon.core.models import AudioClip, AudioFormat, AudioStream
 from tts_daemon.players import create_player
 from tts_daemon.players.command import CommandPlayer
 from tts_daemon.players.null import NullPlayer
@@ -88,6 +88,105 @@ class TestCommandPlayerStop:
 
     def test_stop_with_nothing_playing_is_noop(self) -> None:
         CommandPlayer(["/bin/true"]).stop()
+
+
+class TestCommandPlayerStreaming:
+    """The streaming path feeds a real subprocess' stdin as chunks arrive."""
+
+    def test_chunks_reach_the_command_as_they_are_produced(self, tmp_path: Path) -> None:
+        captured = tmp_path / "streamed.wav"
+        player = CommandPlayer(["/bin/sh", "-c", f"cat > {captured}"])
+        stream = AudioStream(chunks=iter([b"one", b"two", b"three"]), format=AudioFormat.WAV)
+        assert player.play_stream(stream) is True
+        assert captured.read_bytes() == b"onetwothree"
+
+    def test_playback_starts_before_the_stream_ends(self, tmp_path: Path) -> None:
+        """The first chunk must reach the player while later ones are pending."""
+        seen = tmp_path / "progress"
+        player = CommandPlayer(
+            ["/bin/sh", "-c", f'while read -r line; do echo "$line" >> {seen}; done']
+        )
+        pulled = threading.Event()
+
+        def chunks():
+            yield b"first\n"
+            # The command has the first chunk only once it appears in the file.
+            for _ in range(500):
+                if seen.exists() and seen.read_text().strip() == "first":
+                    pulled.set()
+                    break
+                time.sleep(0.01)
+            yield b"second\n"
+
+        assert player.play_stream(AudioStream(chunks=chunks())) is True
+        assert pulled.is_set(), "the command was still waiting for the whole stream"
+
+    def test_stop_ends_a_stream_promptly(self) -> None:
+        player = CommandPlayer(["/bin/sh", "-c", "cat > /dev/null; sleep 5"])
+        started = threading.Event()
+        result: list[bool] = []
+
+        def endless():
+            while True:
+                started.set()
+                yield b"\x00" * 1024
+                time.sleep(0.01)
+
+        thread = threading.Thread(
+            target=lambda: result.append(player.play_stream(AudioStream(chunks=endless())))
+        )
+        began = time.monotonic()
+        thread.start()
+        assert started.wait(timeout=3)
+        time.sleep(0.1)
+        player.stop()
+        thread.join(timeout=3)
+        assert not thread.is_alive(), "play_stream() must return promptly after stop()"
+        assert result == [False]
+        assert time.monotonic() - began < 4
+
+    def test_a_failing_command_raises_with_its_stderr(self) -> None:
+        player = CommandPlayer(["/bin/sh", "-c", "cat > /dev/null; echo kaboom >&2; exit 4"])
+        stream = AudioStream(chunks=iter([b"data"]))
+        with pytest.raises(PlaybackError, match=r"status 4.*kaboom"):
+            player.play_stream(stream)
+
+    def test_a_provider_error_mid_stream_propagates(self) -> None:
+        player = CommandPlayer(["/bin/sh", "-c", "cat > /dev/null"])
+
+        def dying():
+            yield b"some audio"
+            raise SynthesisError("engine died")
+
+        with pytest.raises(SynthesisError, match="engine died"):
+            player.play_stream(AudioStream(chunks=dying()))
+
+    def test_falls_back_to_buffering_without_a_pipe_capable_command(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A Mac with only afplay still plays a streaming provider correctly."""
+        import tts_daemon.players.command as command_module
+
+        monkeypatch.setattr(
+            command_module.shutil, "which", lambda name: "/usr/bin/afplay" if name else None
+        )
+        monkeypatch.setattr(command_module, "_platform_stream_candidates", tuple)
+        captured = tmp_path / "buffered.wav"
+        player = CommandPlayer(["/bin/sh", "-c", f"cat > {captured}", "{file}"])
+        # A configured command with {file} cannot stream: it needs a real file.
+        assert player._stream_argv_for(AudioFormat.WAV) is None
+
+        player = CommandPlayer(["/bin/sh", "-c", f'cp "$1" {captured}', "play", "{file}"])
+        stream = AudioStream(chunks=iter([b"RIFF", b"buffered"]), format=AudioFormat.WAV)
+        assert player.play_stream(stream) is True
+        assert captured.read_bytes() == b"RIFFbuffered"
+
+    def test_stream_candidates_never_use_a_file_placeholder(self) -> None:
+        """Every streaming candidate must read stdin, or the pipe goes nowhere."""
+        from tts_daemon.players.command import _STREAM_CANDIDATES, FILE_PLACEHOLDER
+
+        for candidate in _STREAM_CANDIDATES:
+            assert not any(FILE_PLACEHOLDER in arg for arg in candidate.argv)
 
 
 class TestDetection:

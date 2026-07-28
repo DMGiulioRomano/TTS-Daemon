@@ -54,6 +54,14 @@ class ProviderRegistry:
     def names(self) -> list[str]:
         return sorted(self._classes)
 
+    def classes(self) -> dict[str, type[TTSProvider]]:
+        """Registered provider classes by name, **without** instantiating any.
+
+        Class-level facts (notably ``output_format``) can therefore be read for
+        every provider without paying for construction or side effects.
+        """
+        return dict(self._classes)
+
     def __contains__(self, name: str) -> bool:
         return name in self._classes
 

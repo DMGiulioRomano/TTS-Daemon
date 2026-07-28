@@ -65,6 +65,7 @@ class OpenAITTSProvider(TTSProvider):
     """Synthesize speech via OpenAI's cloud TTS API (stdlib ``urllib`` only)."""
 
     name = "openai"
+    output_format = AudioFormat.MP3
 
     def __init__(self, settings: dict | None = None) -> None:
         super().__init__(settings)

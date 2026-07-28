@@ -66,8 +66,44 @@ class MyEngineProvider(TTSProvider):
    must never crash the server — report problems via `availability()` /
    `SynthesisError` instead.
 7. **Return a complete clip.** `AudioFormat.WAV` plays everywhere; if your
-   engine emits MP3/OGG/FLAC, declare it — the player layer routes formats
-   to a capable output command automatically.
+   engine emits MP3/OGG/FLAC, declare it with the `output_format` class
+   attribute — the player layer routes formats to a capable output command
+   automatically, and the OpenAI-compatible endpoint negotiates
+   `response_format` against it without paying for a synthesis.
+
+### Optional: streaming
+
+If your engine can emit audio *while* it generates (raw PCM on stdout, a
+streaming API), you can also inherit `StreamingTTSProvider` and implement one
+extra method:
+
+```python
+from tts_daemon.core.interfaces import StreamingTTSProvider, TTSProvider
+from tts_daemon.core.models import AudioFormat, AudioStream
+
+class MyProvider(TTSProvider, StreamingTTSProvider):
+    def synthesize_stream(self, request) -> AudioStream:
+        return AudioStream(chunks=self._generate(request), format=AudioFormat.WAV)
+```
+
+This is **entirely optional** — the three-method contract above is unchanged,
+and a provider without it is never asked to stream. Four rules if you do
+implement it:
+
+1. **Return quickly.** The point is that the caller has the stream *before*
+   synthesis has finished. Do the work inside the iterator.
+2. **The first chunk means "sound is on its way".** The queue publishes
+   `utterance.speaking` there, so put any container header (a WAV header —
+   `providers/_audio.streaming_wav_header` builds one for PCM of unknown
+   length) on the *first audio chunk* rather than yielding it alone.
+3. **Handle abandonment.** An interrupt closes the iterator: catch
+   `GeneratorExit`, or use `try/finally`, and kill whatever is still
+   generating. Nobody will hear it.
+4. **Raise `SynthesisError` from iteration** for a mid-stream failure. The
+   utterance ends `failed`; audio already emitted stays played.
+
+Streaming is only used when `speech.streaming.enabled` is on, and it takes
+precedence over sentence chunking for that utterance.
 
 ## Bundled providers
 

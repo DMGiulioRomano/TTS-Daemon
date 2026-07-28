@@ -65,15 +65,18 @@ first-class support, that's the comment everyone remembers.
 
 ### "Streaming? Time-to-first-audio?"
 
-> Not true streaming synthesis yet — a provider still returns a complete clip.
-> What's there is sentence-level pipelining: a long text is split into
-> sentences and the first one starts playing while the second synthesizes, so
-> a paragraph starts speaking in about the time one sentence takes rather than
-> the whole thing. For short notifications, Piper is fast enough that it
-> doesn't matter, and repeated phrases come back from the cache instantly.
+> Two layers. By default there's sentence-level pipelining: a long text is
+> split into sentences and the first one starts playing while the second
+> synthesizes, so a paragraph starts speaking in about the time one sentence
+> takes rather than the whole thing. For short notifications, Piper is fast
+> enough that it doesn't matter, and repeated phrases come back from the cache
+> instantly.
 >
-> Real streaming at the provider level is the natural next step and I'd take a
-> PR for it.
+> Under that there's real provider-level streaming (`speech.streaming.enabled`,
+> opt-in for now): Piper writes raw PCM to stdout as it generates, and the
+> gateway pipes it straight into the player, so even a single long sentence
+> starts playing early. It's an optional provider capability — engines that
+> can't stream keep returning complete clips and are unaffected.
 
 ---
 

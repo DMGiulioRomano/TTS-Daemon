@@ -57,6 +57,7 @@ class ElevenLabsProvider(TTSProvider):
     """Synthesize speech via the ElevenLabs cloud API (stdlib ``urllib`` only)."""
 
     name = "elevenlabs"
+    output_format = AudioFormat.MP3
 
     def __init__(self, settings: dict | None = None) -> None:
         super().__init__(settings)
